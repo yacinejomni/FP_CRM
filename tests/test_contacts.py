@@ -3,6 +3,9 @@ from tests.conftest import auth
 
 
 def test_crud(client, make_user):
+    admin = auth(make_user("admin"))
+    field = {"record_type": "contact", "key": "source", "label": "Source", "field_type": "text"}
+    assert client.post("/api/custom-fields", headers=admin, json=field).status_code == 201
     manager = make_user("manager")
     h = auth(manager)
 

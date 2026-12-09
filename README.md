@@ -47,11 +47,12 @@ crm_core/                  # THE CORE — generic, never imports from modules/
   db.py                    # engine, Base (naming conventions), DbSession dependency
   mixins.py                # UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData
   events.py                # in-process event bus (contact.created, ...)
-  modules.py               # CRMModule + loader (dependencies, permissions, default roles)
+  modules.py               # CRMModule + loader (dependencies, permissions, roles, record types)
   main.py                  # create_app(): loads modules, mounts their routers under /api
   cli.py                   # seed, create-admin, demo
   common/pagination.py     # Page[T], PageParams, paginate()
   iam/                     # users, JWT auth, roles, permissions, record scoping
+  custom_fields/           # admin-defined fields per record type, validates custom_data
   contacts/                # people + companies  <-- REFERENCE PATTERN for new features
   pipeline/                # pipelines, stages, deals, stage history, kanban
 modules/
@@ -73,6 +74,8 @@ tests/                     # pytest, real Postgres, each test rolled back
 5. **One feature = one package** with `models.py → schemas.py → service.py → router.py`
    and a `module = CRMModule(...)` in `__init__.py`. Copy `crm_core/contacts/`.
 6. **Model change ⇒ migration in the same PR.** CI runs `alembic check`.
+7. **`custom_data` is always validated.** A feature with `CustomData` declares its record
+   type (`CRMModule.record_types`) and calls `clean_custom_data()` on create and update.
 
 ## Permissions model
 
@@ -114,6 +117,30 @@ Business module (client-specific, e.g. `real_estate`):
 - Deals without a `currency` use the `DEFAULT_CURRENCY` setting. Money values are strings
   in JSON (`"1500.00"`), so the frontend never loses precision.
 
+## Custom fields
+
+Admins (`custom_fields.manage`, admin role only) define extra fields per **record type**:
+`key`, `label`, `field_type` (`text`, `number`, `boolean`, `date` as `YYYY-MM-DD`, `choice`),
+`required`, `options` (choice: `[{"value", "label"}]`), position and `is_active`. Values are
+stored in the record's `custom_data`.
+
+- Record types are declared by the modules that own them:
+  `CRMModule(..., record_types={"property": "Property"})`. `GET /api/custom-fields/record-types`
+  lists them; custom_fields never imports those modules.
+- **Forms:** `GET /api/custom-fields/forms/{record_type}` returns the active fields in order
+  (`custom_fields.read`, granted to managers and agents).
+- **Validation:** types, required fields, choice values and unknown keys are checked on create
+  and update. Errors are a 422 in FastAPI's format, e.g.
+  `{"detail": [{"loc": ["body", "custom_data", "budget"], "msg": "Must be a number",
+  "type": "custom_field.number", "input": "abc"}]}`, all errors at once.
+- **PATCH merges `custom_data`:** keys sent are set, keys left out are kept, `null` removes a
+  value; required fields are checked on the merged result.
+- **Existing values are never erased by a definition change:** values of a deactivated or
+  deleted field stay on the record (kept on update, removable with `null`, not changeable);
+  a newly required field is enforced on the next write to `custom_data`; a removed choice
+  option is accepted while the value does not change. `field_type` and `key` are immutable,
+  and a deleted field's key is never reused.
+
 ## Events
 
 ```python
@@ -151,9 +178,9 @@ to build the menu from the modules enabled in the deployment.
 | ✅ | Module system + event bus |
 | ✅ | Contacts (people/companies, search, pagination, soft delete) |
 | ✅ | Pipeline: pipelines, stages, deals, stage history, kanban, default pipeline seed |
+| ✅ | Custom fields: definitions per record type, `custom_data` validation (contacts, deals) |
 | ⬜ | Tags (polymorphic) |
 | ⬜ | Activities: notes, tasks, calls, attachments (polymorphic `entity_type` / `entity_id`) |
-| ⬜ | Custom field definitions (validate `custom_data`) |
 | ⬜ | Audit log (subscribe to events) |
 | ⬜ | Integrations: `external_refs` table + adapter interface (Odoo JSON-2 first) |
 | ⬜ | Refresh tokens / httpOnly cookie auth for Next.js |

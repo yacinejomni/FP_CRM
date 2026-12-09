@@ -3,13 +3,14 @@ Follows the contacts pattern: models.py -> schemas.py -> service.py -> router.py
 
 from crm_core.modules import CRMModule
 from crm_core.pipeline import service
+from crm_core.pipeline.models import DEAL_RECORD_TYPE
 from crm_core.pipeline.router import deals_router, pipelines_router
 
 module = CRMModule(
     name="pipeline",
     label="Pipeline",
     is_core=True,
-    depends=["iam", "contacts"],
+    depends=["iam", "custom_fields", "contacts"],
     routers=[pipelines_router, deals_router],
     permissions={
         "pipelines.read": "View pipelines and their stages",
@@ -25,5 +26,6 @@ module = CRMModule(
         "manager": ["pipelines.*", "deals.*"],
         "agent": ["pipelines.read", "deals.read", "deals.create", "deals.update"],
     },
+    record_types={DEAL_RECORD_TYPE: "Deal"},
     on_seed=service.ensure_default_pipeline,
 )

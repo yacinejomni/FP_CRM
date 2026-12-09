@@ -28,9 +28,9 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
 ## Architecture
 
 - `crm_core/modules.py` — `CRMModule` (name, depends, routers, permissions, default_roles,
-  on_load, on_seed) + `load_modules()`. `on_seed(db)` hooks run at `seed`, in dependency
-  order, and must be idempotent (e.g. the default pipeline). Core features are listed in `CORE_MODULE_PATHS`; business
-  modules are loaded from `ENABLED_MODULES`.
+  record_types, on_load, on_seed) + `load_modules()`. `on_seed(db)` hooks run at `seed`, in
+  dependency order, and must be idempotent (e.g. the default pipeline). Core features are
+  listed in `CORE_MODULE_PATHS`; business modules are loaded from `ENABLED_MODULES`.
 - `crm_core/main.py` — `create_app(settings)` mounts every module's routers under `/api`.
 - `crm_core/db.py` — `Base` (naming convention), `get_db`, `DbSession` dependency.
 - `crm_core/mixins.py` — `UUIDPrimaryKey`, `Timestamped`, `SoftDelete`, `Owned` (owner_id),
@@ -39,6 +39,10 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
   `bus.subscribe("contact.*", handler)`. Handler errors are logged, never raised.
 - `crm_core/iam/` — users, JWT login, roles, permissions. `require("x.read")` dependency
   returns a `Principal`; `scope_to_owner(stmt, Model, principal, "x.view_all")` = record rule.
+- `crm_core/custom_fields/` — admin-defined fields per record type (text, number, boolean,
+  date, choice). `clean_custom_data(db, record_type, changes, current=...)` validates and
+  merges `custom_data`; routers turn `CustomDataInvalid` into a 422 (FastAPI error format).
+  Never imports the features that use it (lint-imports contract).
 - `crm_core/contacts/` — **the reference pattern. Copy it for every new feature.**
 - `crm_core/pipeline/` — pipelines, stages, deals, stage history, kanban. Deal status /
   closed_at / lost_reason are derived from stage flags by `apply_stage_status()`; stage
@@ -66,11 +70,15 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
    Tests use the fixtures in `tests/conftest.py` (`client`, `db`, `make_user`, `auth`).
 10. Tables of business modules are prefixed (`re_` for real_estate).
 11. Use `native_enum=False` for enums (VARCHAR), UUID primary keys, timezone-aware datetimes.
+12. Every model using `CustomData` declares its record type in `CRMModule.record_types`
+    (`{"deal": "Deal"}`) and its service calls `clean_custom_data()` on create and update
+    (PATCH: merge semantics, pass `current=record.custom_data`); its router maps
+    `CustomDataInvalid` to 422. Never write `custom_data` without validating it.
 
 ## Status and next steps
 
 Done: foundation, IAM (users, roles, permissions, owner scoping), module system, event bus,
-contacts, pipeline. 41 tests passing.
+contacts, pipeline, custom fields. 62 tests passing.
 
 To build next (in this order unless told otherwise):
 
@@ -84,8 +92,8 @@ To build next (in this order unless told otherwise):
 3. **Activities**: notes, tasks (due date, assignee, done), calls, attachments — polymorphic
    (`entity_type`, `entity_id`); "my tasks" endpoint. Validate that the target entity exists
    and is visible to the user.
-4. **Custom fields**: field definitions per entity type (text, number, date, choice);
-   validate `custom_data` on create/update.
+4. ✅ **Custom fields**: field definitions per entity type (text, number, boolean, date,
+   choice); validate `custom_data` on create/update.
 5. **Audit log**: subscribe to events; store who/what/when/changed fields; read per record.
 6. **Integrations**: `ExternalRef(entity_type, entity_id, system, external_id, synced_at)` +
    an adapter `Protocol`. No real Odoo calls yet (Odoo 19+ external API is JSON-2).

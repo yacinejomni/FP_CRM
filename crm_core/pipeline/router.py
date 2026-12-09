@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from crm_core.common.pagination import Page, PageParams
+from crm_core.custom_fields.service import CustomDataInvalid
 from crm_core.db import DbSession
 from crm_core.iam.deps import Principal, require
 from crm_core.pipeline import service
@@ -39,10 +40,13 @@ ERRORS = (
     service.DealNotFound,
     service.DealForbidden,
     service.PipelineError,
+    CustomDataInvalid,
 )
 
 
 def _http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, CustomDataInvalid):
+        return HTTPException(status_code=422, detail=exc.errors)
     if type(exc) in NOT_FOUND:
         return HTTPException(status_code=404, detail=NOT_FOUND[type(exc)])
     if isinstance(exc, service.DealForbidden):

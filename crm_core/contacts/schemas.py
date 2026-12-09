@@ -19,6 +19,7 @@ class ContactFields(BaseModel):
     city: str | None = Field(default=None, max_length=100)
     zip_code: str | None = Field(default=None, max_length=20)
     country: str | None = Field(default=None, max_length=100)
+    # Validated against the "contact" custom field definitions.
     custom_data: dict[str, Any] = {}
 
 
@@ -40,7 +41,8 @@ class ContactCreate(ContactFields):
 
 
 class ContactUpdate(ContactFields):
-    """PATCH semantics: only fields sent are changed."""
+    """PATCH semantics: only fields sent are changed. `custom_data` is merged: keys sent
+    are set, keys left out are kept, `null` removes a value."""
 
     kind: ContactKind | None = None
     name: str | None = Field(default=None, min_length=1, max_length=255)

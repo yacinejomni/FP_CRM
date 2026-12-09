@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 # Always loaded, in this order. Add new core features here (pipeline, activities, ...).
 CORE_MODULE_PATHS: tuple[str, ...] = (
     "crm_core.iam",
+    "crm_core.custom_fields",
     "crm_core.contacts",
     "crm_core.pipeline",
 )
@@ -35,6 +36,9 @@ class CRMModule:
     permissions: dict[str, str] = field(default_factory=dict)
     # Default grants per role name; wildcards allowed: {"manager": ["contacts.*"]}
     default_roles: dict[str, list[str]] = field(default_factory=dict)
+    # Record types this module owns that accept custom fields: {"contact": "Contact"}.
+    # Its service must validate `custom_data` with custom_fields.service.clean_custom_data().
+    record_types: dict[str, str] = field(default_factory=dict)
     # Called once at app startup, e.g. to subscribe to events.
     on_load: Callable[[], None] | None = None
     # Called by `seed` (after permissions and roles), in dependency order, to create default
@@ -105,6 +109,7 @@ def load_modules(enabled: Iterable[str]) -> list[CRMModule]:
             raise ModuleLoadError(
                 f"Module '{module.name}' depends on {missing}, which are not enabled"
             )
+    all_record_types(loaded.values())  # fail at startup on a duplicate record type
     return _sort_by_dependencies(loaded)
 
 
@@ -116,4 +121,20 @@ def all_permissions(modules: Iterable[CRMModule]) -> dict[str, tuple[str, str]]:
             if code in result:
                 raise ModuleLoadError(f"Permission '{code}' declared twice")
             result[code] = (description, module.name)
+    return result
+
+
+def all_record_types(modules: Iterable[CRMModule]) -> dict[str, str]:
+    """record type -> label, for every record type declared by the given modules."""
+    result: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    for module in modules:
+        for record_type, label in module.record_types.items():
+            if record_type in result:
+                raise ModuleLoadError(
+                    f"Record type '{record_type}' declared by both "
+                    f"'{owners[record_type]}' and '{module.name}'"
+                )
+            result[record_type] = label
+            owners[record_type] = module.name
     return result

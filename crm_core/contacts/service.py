@@ -7,8 +7,9 @@ from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
 from crm_core.common.pagination import PageParams, paginate
-from crm_core.contacts.models import Contact, ContactKind
+from crm_core.contacts.models import CONTACT_RECORD_TYPE, Contact, ContactKind
 from crm_core.contacts.schemas import ContactCreate, ContactUpdate
+from crm_core.custom_fields.service import clean_custom_data
 from crm_core.events import bus
 from crm_core.iam.deps import Principal, scope_to_owner
 from crm_core.iam.models import User
@@ -84,8 +85,10 @@ def create_contact(db: Session, principal: Principal, data: ContactCreate) -> Co
     owner_id = data.owner_id or principal.id
     _check_owner(db, principal, owner_id)
     _check_company(db, principal, data.company_id)
+    custom_data = clean_custom_data(db, CONTACT_RECORD_TYPE, data.custom_data)
     contact = Contact(
-        **data.model_dump(exclude={"owner_id"}),
+        **data.model_dump(exclude={"owner_id", "custom_data"}),
+        custom_data=custom_data,
         owner_id=owner_id,
         created_by_id=principal.id,
     )
@@ -109,6 +112,10 @@ def update_contact(
         if changes["company_id"] == contact.id:
             raise ContactError("A contact cannot be its own company")
         _check_company(db, principal, changes["company_id"])
+    if "custom_data" in changes:  # merged into the current values, then validated
+        changes["custom_data"] = clean_custom_data(
+            db, CONTACT_RECORD_TYPE, changes["custom_data"], current=contact.custom_data
+        )
     for field, value in changes.items():
         setattr(contact, field, value)
     db.commit()

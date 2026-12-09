@@ -89,6 +89,7 @@ class DealFields(BaseModel):
     value: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     contact_id: uuid.UUID | None = None
     expected_close_date: date | None = None
+    # Validated against the "deal" custom field definitions.
     custom_data: dict[str, Any] = {}
 
     @field_validator("value")
@@ -115,7 +116,8 @@ class DealCreate(DealFields):
 
 
 class DealUpdate(DealFields):
-    """PATCH semantics. The stage (and so the status) only changes through
+    """PATCH semantics. `custom_data` is merged: keys sent are set, keys left out are kept,
+    `null` removes a value. The stage (and so the status) only changes through
     `POST /deals/{id}/move`, so history and events are never skipped: unknown fields such
     as `stage_id` are rejected instead of silently ignored."""
 

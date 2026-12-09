@@ -7,6 +7,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from crm_core.db import Base
 from crm_core.mixins import CreatedBy, CustomData, Owned, SoftDelete, Timestamped, UUIDPrimaryKey
 
+# Record type under which custom fields are defined for contacts (see custom_fields).
+CONTACT_RECORD_TYPE = "contact"
+
 
 class ContactKind(StrEnum):
     PERSON = "person"

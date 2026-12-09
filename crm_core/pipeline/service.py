@@ -16,10 +16,18 @@ from sqlalchemy.orm import Session
 from crm_core.common.pagination import PageParams, paginate
 from crm_core.config import get_settings
 from crm_core.contacts import service as contacts_service
+from crm_core.custom_fields.service import clean_custom_data
 from crm_core.events import bus
 from crm_core.iam.deps import Principal, scope_to_owner
 from crm_core.iam.models import User
-from crm_core.pipeline.models import Deal, DealStageHistory, DealStatus, Pipeline, Stage
+from crm_core.pipeline.models import (
+    DEAL_RECORD_TYPE,
+    Deal,
+    DealStageHistory,
+    DealStatus,
+    Pipeline,
+    Stage,
+)
 from crm_core.pipeline.schemas import (
     DealCreate,
     DealMove,
@@ -398,8 +406,12 @@ def create_deal(db: Session, principal: Principal, data: DealCreate) -> Deal:
     _check_owner(db, principal, owner_id)
     _check_contact(db, principal, data.contact_id)
     stage = _initial_stage(db, data.pipeline_id, data.stage_id)
+    custom_data = clean_custom_data(db, DEAL_RECORD_TYPE, data.custom_data)
     deal = Deal(
-        **data.model_dump(exclude={"owner_id", "pipeline_id", "stage_id", "currency"}),
+        **data.model_dump(
+            exclude={"owner_id", "pipeline_id", "stage_id", "currency", "custom_data"}
+        ),
+        custom_data=custom_data,
         currency=data.currency or get_settings().default_currency.upper(),
         pipeline_id=stage.pipeline_id,
         stage_id=stage.id,
@@ -426,6 +438,10 @@ def update_deal(db: Session, principal: Principal, deal_id: uuid.UUID, data: Dea
         _check_owner(db, principal, changes["owner_id"])
     if "contact_id" in changes:
         _check_contact(db, principal, changes["contact_id"])
+    if "custom_data" in changes:  # merged into the current values, then validated
+        changes["custom_data"] = clean_custom_data(
+            db, DEAL_RECORD_TYPE, changes["custom_data"], current=deal.custom_data
+        )
     for field, value in changes.items():
         setattr(deal, field, value)
     db.commit()

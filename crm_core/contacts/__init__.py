@@ -1,6 +1,7 @@
 """Contacts: people and companies. This package is the reference pattern for every
 feature: models.py -> schemas.py -> service.py -> router.py -> CRMModule here."""
 
+from crm_core.contacts.models import CONTACT_RECORD_TYPE
 from crm_core.contacts.router import router
 from crm_core.modules import CRMModule
 
@@ -8,7 +9,7 @@ module = CRMModule(
     name="contacts",
     label="Contacts",
     is_core=True,
-    depends=["iam"],
+    depends=["iam", "custom_fields"],
     routers=[router],
     permissions={
         "contacts.read": "View contacts",
@@ -22,4 +23,5 @@ module = CRMModule(
         "manager": ["contacts.*"],
         "agent": ["contacts.read", "contacts.create", "contacts.update"],
     },
+    record_types={CONTACT_RECORD_TYPE: "Contact"},
 )

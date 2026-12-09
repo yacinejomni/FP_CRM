@@ -7,6 +7,7 @@ from crm_core.common.pagination import Page, PageParams
 from crm_core.contacts import service
 from crm_core.contacts.models import ContactKind
 from crm_core.contacts.schemas import ContactCreate, ContactRead, ContactUpdate
+from crm_core.custom_fields.service import CustomDataInvalid
 from crm_core.db import DbSession
 from crm_core.iam.deps import Principal, require
 
@@ -14,6 +15,8 @@ router = APIRouter(prefix="/contacts", tags=["contacts"])
 
 
 def _http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, CustomDataInvalid):
+        return HTTPException(status_code=422, detail=exc.errors)
     if isinstance(exc, service.ContactNotFound):
         return HTTPException(status_code=404, detail="Contact not found")
     if isinstance(exc, service.ContactForbidden):
@@ -21,7 +24,12 @@ def _http_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
-ERRORS = (service.ContactNotFound, service.ContactForbidden, service.ContactError)
+ERRORS = (
+    service.ContactNotFound,
+    service.ContactForbidden,
+    service.ContactError,
+    CustomDataInvalid,
+)
 
 
 @router.get("", response_model=Page[ContactRead])

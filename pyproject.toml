@@ -50,3 +50,11 @@ name = "crm_core must not import business modules"
 type = "forbidden"
 source_modules = ["crm_core"]
 forbidden_modules = ["modules"]
+
+# Features call custom_fields to validate custom_data, never the other way round: record
+# types are declared on CRMModule (record_types), so custom_fields knows no feature.
+[[tool.importlinter.contracts]]
+name = "custom_fields must not import the features that use it"
+type = "forbidden"
+source_modules = ["crm_core.custom_fields"]
+forbidden_modules = ["crm_core.contacts", "crm_core.pipeline"]
