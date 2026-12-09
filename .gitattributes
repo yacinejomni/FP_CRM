@@ -1,0 +1,2 @@
+# Keep LF line endings so files edited on Windows still run in Linux containers.
+* text=auto eol=lf

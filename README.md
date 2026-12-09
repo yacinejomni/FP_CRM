@@ -1,0 +1,171 @@
+# CRM Core — backend
+
+Reusable CRM backend: a generic **core** (users, permissions, contacts, …) plus pluggable
+**business modules** (`modules/real_estate`, …). A new CRM project = same core + a different
+`ENABLED_MODULES` list. Stack: FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL · uv · Docker.
+
+## Quick start (Docker — recommended, works the same on Windows)
+
+```bash
+cp .env.example .env            # Windows PowerShell: copy .env.example .env
+docker compose up --build       # API + Postgres, migrations run automatically
+```
+
+Then, in a second terminal:
+
+```bash
+docker compose exec api python -m crm_core.cli create-admin --email admin@example.com
+docker compose exec api python -m crm_core.cli demo --contacts 50 --deals 30   # fake data
+docker compose exec api pytest
+```
+
+- Swagger UI: http://localhost:8000/api/docs (click **Authorize**, log in with your admin)
+- OpenAPI spec: http://localhost:8000/api/openapi.json
+- Demo agents: `agent1@demo.example.com` … `agent3@demo.example.com` / `password123`
+
+**Windows notes**
+- Use Docker Desktop with the WSL 2 backend. Hot reload works through polling
+  (`WATCHFILES_FORCE_POLLING` is already set in `docker-compose.yml`).
+- Port 5432 already taken (a local Postgres)? Change the `db` port mapping to `"5433:5432"`.
+- `.gitattributes` forces LF line endings, so files edited on Windows still run in Linux.
+
+## Running without Docker for the API (optional)
+
+```bash
+docker compose up -d db
+uv sync
+uv run alembic upgrade head
+uv run uvicorn crm_core.main:app --reload
+uv run pytest
+```
+
+## Project structure
+
+```
+crm_core/                  # THE CORE — generic, never imports from modules/
+  config.py                # settings from env / .env
+  db.py                    # engine, Base (naming conventions), DbSession dependency
+  mixins.py                # UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData
+  events.py                # in-process event bus (contact.created, ...)
+  modules.py               # CRMModule + loader (dependencies, permissions, default roles)
+  main.py                  # create_app(): loads modules, mounts their routers under /api
+  cli.py                   # seed, create-admin, demo
+  common/pagination.py     # Page[T], PageParams, paginate()
+  iam/                     # users, JWT auth, roles, permissions, record scoping
+  contacts/                # people + companies  <-- REFERENCE PATTERN for new features
+  pipeline/                # pipelines, stages, deals, stage history, kanban
+modules/
+  real_estate/             # business module (placeholder until client requirements)
+migrations/                # Alembic
+tests/                     # pytest, real Postgres, each test rolled back
+```
+
+## The rules
+
+1. **`crm_core` never imports from `modules/`.** Enforced by `uv run lint-imports` (and CI).
+   If the core needs to "tell" a module something, it emits an event.
+2. **Never add client-specific columns to core tables.** Options, in order:
+   module-owned table linked by FK → `custom_data` JSONB → (if every client needs it) a real
+   core column, added properly.
+3. **Business logic goes in `service.py`**, not in routers. Routers only map HTTP ↔ service.
+4. **Every route is protected with `require("<permission>")`** and every permission is
+   declared in a `CRMModule`. A test fails if a router uses an undeclared permission.
+5. **One feature = one package** with `models.py → schemas.py → service.py → router.py`
+   and a `module = CRMModule(...)` in `__init__.py`. Copy `crm_core/contacts/`.
+6. **Model change ⇒ migration in the same PR.** CI runs `alembic check`.
+
+## Permissions model
+
+- Permission codes: `<resource>.<action>` — `contacts.read`, `contacts.update`, …
+- `<resource>.view_all`: without it, users only see records they **own** (`owner_id`).
+  Apply it with `scope_to_owner(stmt, Model, principal, "x.view_all")`.
+- Default roles (`admin`, `manager`, `agent`) and their grants are declared by modules
+  (`default_roles`, wildcards allowed) and created by `python -m crm_core.cli seed`.
+  Seeding only **adds** grants; it never removes what an admin changed.
+- `admin` role always gets every permission. `is_superuser` bypasses all checks.
+
+## Adding a feature or module
+
+Core feature (useful to every CRM, e.g. `pipeline`):
+1. Create `crm_core/pipeline/` following the contacts pattern.
+2. Add `"crm_core.pipeline"` to `CORE_MODULE_PATHS` in `crm_core/modules.py`.
+3. `uv run alembic revision --autogenerate -m "pipeline"` → review the file → `alembic upgrade head`.
+4. `python -m crm_core.cli seed` to create the new permissions.
+
+Business module (client-specific, e.g. `real_estate`):
+1. Work in `modules/real_estate/`, prefix tables with `re_`.
+2. Enable it with `ENABLED_MODULES=real_estate`.
+3. Same migration + seed steps.
+
+> Migrations: there is one migration history for now. Tables of a module stay in the DB
+> even if a deployment disables it (autogenerate is configured to never drop them).
+> We'll move to per-module migration branches if/when that becomes a problem.
+
+## Pipeline
+
+- `GET /api/pipelines` lists pipelines with their ordered stages; `seed` creates a default
+  "Sales" pipeline (New → Qualified → Proposal → Negotiation → Won / Lost) on an empty DB.
+- A deal's `status` (`open` / `won` / `lost`), `closed_at` and `lost_reason` follow its
+  stage's `is_won` / `is_lost` flags. Change the stage only with `POST /api/deals/{id}/move`
+  (`{"stage_id": ..., "lost_reason": ...}`): it records `GET /api/deals/{id}/history` and
+  emits `deal.stage_changed`. `PATCH /api/deals/{id}` rejects `stage_id`.
+- `GET /api/pipelines/{id}/kanban?deals_per_stage=50` returns one column per stage with
+  `count` and per-currency `totals` over every visible deal, and the first deals.
+- Deals without a `currency` use the `DEFAULT_CURRENCY` setting. Money values are strings
+  in JSON (`"1500.00"`), so the frontend never loses precision.
+
+## Events
+
+```python
+from crm_core.events import bus
+
+
+def notify_owner(event):  # event.name, event.payload
+    ...
+
+
+module = CRMModule(..., on_load=lambda: bus.subscribe("contact.created", notify_owner))
+```
+
+Handlers run after the commit, synchronously; a failing handler is logged and never breaks
+the request. For Odoo sync with retries we'll swap in an outbox table + worker.
+
+## Frontend (Next.js) client
+
+Generate typed API code from the OpenAPI spec instead of writing types by hand:
+
+```bash
+npx openapi-typescript http://localhost:8000/api/openapi.json -o src/lib/api/schema.d.ts
+# or a full client with hooks: npx orval (input: the same URL)
+```
+
+Operation ids are clean (`contacts_list_contacts`, `auth_login`, …). Use `GET /api/modules`
+to build the menu from the modules enabled in the deployment.
+
+## Roadmap (core)
+
+| Status | Item |
+|---|---|
+| ✅ | Project setup, Docker, config, DB, mixins, Alembic, CI |
+| ✅ | IAM: JWT auth, users, roles, permissions, owner scoping |
+| ✅ | Module system + event bus |
+| ✅ | Contacts (people/companies, search, pagination, soft delete) |
+| ✅ | Pipeline: pipelines, stages, deals, stage history, kanban, default pipeline seed |
+| ⬜ | Tags (polymorphic) |
+| ⬜ | Activities: notes, tasks, calls, attachments (polymorphic `entity_type` / `entity_id`) |
+| ⬜ | Custom field definitions (validate `custom_data`) |
+| ⬜ | Audit log (subscribe to events) |
+| ⬜ | Integrations: `external_refs` table + adapter interface (Odoo JSON-2 first) |
+| ⬜ | Refresh tokens / httpOnly cookie auth for Next.js |
+| ⬜ | Production Dockerfile (`uv sync --no-dev`, non-root user) |
+
+## Useful commands
+
+```bash
+uv run pytest                          # tests
+uv run ruff check . && uv run ruff format .
+uv run lint-imports                    # core/module boundary
+uv run alembic revision --autogenerate -m "message"
+uv run alembic upgrade head
+uv run python -m crm_core.cli seed
+```

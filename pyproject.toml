@@ -1,0 +1,52 @@
+[project]
+name = "crm-backend"
+version = "0.1.0"
+description = "Reusable CRM core (FastAPI) + pluggable business modules"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.115",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "psycopg[binary]>=3.2",
+    "pydantic-settings>=2.6",
+    "pyjwt>=2.10",
+    "pwdlib[argon2]>=0.2.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.28",
+    "ruff>=0.8",
+    "import-linter>=2.1",
+    "faker>=33",
+]
+
+[tool.uv]
+# This is an application, not a library: no need to build/install it as a package.
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["B008"] # FastAPI uses function calls (Depends, Query) in defaults
+
+# The golden rule of this repo: the core never depends on business modules.
+# Run `uv run lint-imports` (also runs in CI).
+[tool.importlinter]
+root_packages = ["crm_core", "modules"]
+
+[[tool.importlinter.contracts]]
+name = "crm_core must not import business modules"
+type = "forbidden"
+source_modules = ["crm_core"]
+forbidden_modules = ["modules"]

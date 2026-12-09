@@ -1,0 +1,39 @@
+# Dev environment: `docker compose up --build`
+#   API docs -> http://localhost:8000/api/docs
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: crm
+      POSTGRES_DB: crm
+    ports:
+      - "5432:5432" # change to "5433:5432" if a local Postgres already uses 5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro # creates the crm_test database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://crm:crm@db:5432/crm
+      TEST_DATABASE_URL: postgresql+psycopg://crm:crm@db:5432/crm_test
+      # File-change events don't cross from Windows into containers: poll instead.
+      WATCHFILES_FORCE_POLLING: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "alembic upgrade head && uvicorn crm_core.main:app --host 0.0.0.0 --port 8000 --reload"
+
+volumes:
+  pgdata:
