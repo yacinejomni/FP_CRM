@@ -1,10 +1,27 @@
+import logging
+
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from crm_core.audit.errors import AuditError
 from crm_core.config import Settings, get_settings
 from crm_core.events import bus
 from crm_core.modules import load_modules
+
+logger = logging.getLogger(__name__)
+
+
+async def _audit_error(request: Request, exc: Exception) -> JSONResponse:
+    # The flush failed, so the transaction is rolled back: say clearly that nothing was saved.
+    logger.error(
+        "Change refused by the audit log on %s %s: %s", request.method, request.url.path, exc
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "The change was not saved: it could not be recorded in the audit log."},
+    )
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -34,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.modules = modules
+    app.add_exception_handler(AuditError, _audit_error)
 
     app.add_middleware(
         CORSMiddleware,

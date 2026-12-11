@@ -8,7 +8,7 @@ Reusable CRM backend: a generic **core** (users, permissions, contacts, …) plu
 
 ```bash
 cp .env.example .env            # Windows PowerShell: copy .env.example .env
-docker compose up --build       # API + Postgres, migrations run automatically
+docker compose up --build       # API + Postgres, migrations and seed run automatically
 ```
 
 Then, in a second terminal:
@@ -35,6 +35,7 @@ docker compose exec api pytest
 docker compose up -d db
 uv sync
 uv run alembic upgrade head
+uv run python -m crm_core.cli seed   # done at startup in Docker; by hand here
 uv run uvicorn crm_core.main:app --reload
 uv run pytest
 ```
@@ -53,6 +54,8 @@ crm_core/                  # THE CORE — generic, never imports from modules/
   common/pagination.py     # Page[T], PageParams, paginate()
   iam/                     # users, JWT auth, roles, permissions, record scoping
   custom_fields/           # admin-defined fields per record type, validates custom_data
+  audit/                   # audit log: every change to Audited models, same transaction
+  integrations/            # external ids, sync outbox + worker, adapter interface
   contacts/                # people + companies  <-- REFERENCE PATTERN for new features
   pipeline/                # pipelines, stages, deals, stage history, kanban
 modules/
@@ -76,6 +79,8 @@ tests/                     # pytest, real Postgres, each test rolled back
 6. **Model change ⇒ migration in the same PR.** CI runs `alembic check`.
 7. **`custom_data` is always validated.** A feature with `CustomData` declares its record
    type (`CRMModule.record_types`) and calls `clean_custom_data()` on create and update.
+8. **Never call an external system from a request or an event handler.** Write an adapter
+   and let the outbox + `sync` worker send the changes (see Integrations).
 
 ## Permissions model
 
@@ -83,8 +88,9 @@ tests/                     # pytest, real Postgres, each test rolled back
 - `<resource>.view_all`: without it, users only see records they **own** (`owner_id`).
   Apply it with `scope_to_owner(stmt, Model, principal, "x.view_all")`.
 - Default roles (`admin`, `manager`, `agent`) and their grants are declared by modules
-  (`default_roles`, wildcards allowed) and created by `python -m crm_core.cli seed`.
-  Seeding only **adds** grants; it never removes what an admin changed.
+  (`default_roles`, wildcards allowed) and created by `seed`, which runs at every container
+  start, right after `alembic upgrade head`. Seeding only **adds** grants; it never removes
+  what an admin changed.
 - `admin` role always gets every permission. `is_superuser` bypasses all checks.
 
 ## Adding a feature or module
@@ -92,13 +98,14 @@ tests/                     # pytest, real Postgres, each test rolled back
 Core feature (useful to every CRM, e.g. `pipeline`):
 1. Create `crm_core/pipeline/` following the contacts pattern.
 2. Add `"crm_core.pipeline"` to `CORE_MODULE_PATHS` in `crm_core/modules.py`.
-3. `uv run alembic revision --autogenerate -m "pipeline"` → review the file → `alembic upgrade head`.
-4. `python -m crm_core.cli seed` to create the new permissions.
+3. `uv run alembic revision --autogenerate -m "pipeline"` → review the file.
+4. Restart the API container (`docker compose restart api`): it applies the migration and runs
+   `seed` (new permissions, default grants, `on_seed` data). Hot reload alone does neither.
 
 Business module (client-specific, e.g. `real_estate`):
 1. Work in `modules/real_estate/`, prefix tables with `re_`.
 2. Enable it with `ENABLED_MODULES=real_estate`.
-3. Same migration + seed steps.
+3. Same migration step, then restart the API container.
 
 > Migrations: there is one migration history for now. Tables of a module stay in the DB
 > even if a deployment disables it (autogenerate is configured to never drop them).
@@ -141,6 +148,71 @@ stored in the record's `custom_data`.
   option is accepted while the value does not change. `field_type` and `key` are immutable,
   and a deleted field's key is never reused.
 
+## Audit log
+
+Every create, update and delete of a model using the `Audited` mixin is written to
+`audit_log`: record type and id, action, who (`actor_id` + `source`), when, and the changed
+fields with old and new values (`custom_data` key by key, many-to-many collections as
+added/removed ids).
+
+- **Same transaction, never lost:** session hooks (`crm_core/audit/listeners.py`) add the
+  entries during the flush, so they commit or roll back with the change. The after-commit
+  event bus is not involved.
+- **New models:** add `Audited` (and `__audit_type__ = "property"`); nothing to change in
+  `crm_core/audit`. Use the ORM: bulk `update()`/`delete()`/`insert()` on audited models
+  would skip the hooks, so they raise `AuditError`.
+- **Secrets:** list columns in `__audit_exclude__` (`User` excludes `hashed_password`);
+  names containing password/secret/token/api_key are excluded anyway. A change is
+  recorded as `{"redacted": true}`, never with values.
+- **Who:** the authenticated user for API calls (`source="api"`), no user for the CLI
+  (`cli:seed`, `cli:demo`, `cli:create-admin`) and other code (`system`).
+- **Values:** Decimal → `"1500.00"`, dates and datetimes → ISO strings, UUID → string,
+  enums → their value. An unsupported value refuses the whole change with a clear error
+  (HTTP 500 "The change was not saved…") instead of saving it without its entry.
+- **Read (`audit.read`, managers and admins):** `GET /api/audit` (filters: `record_type`,
+  `record_id`, `actor_id`, `action`, `source`, `since`, `until`), `GET
+  /api/audit/{record_type}/{record_id}`, `GET /api/audit/record-types`. Newest first,
+  paginated. There are no write routes, and the ORM refuses to modify or delete entries.
+
+## Integrations (external systems)
+
+`crm_core/integrations/` links core records to their ids in external systems (Odoo later)
+and sends changes reliably. No system is built in: a business module provides an adapter.
+
+```python
+class OdooAdapter:  # implements crm_core.integrations.adapters.SyncAdapter
+    system = "odoo"
+    record_types = frozenset({"contact", "deal"})
+
+    def __init__(self, settings): ...
+    def push(self, ctx, record) -> str: ...  # create (ctx.external_id None) or update
+    def delete(self, ctx) -> None: ...
+
+
+module = CRMModule(name="odoo", ..., sync_adapters=[OdooAdapter])
+```
+
+- **Outbox, same transaction:** a flush hook queues a `sync_outbox` job for every change to
+  an `Audited` record of a handled record type, so a committed change is never lost. Edits
+  made before the next sync are merged into the record's `pending` job.
+- **Worker:** `python -m crm_core.cli sync` (`--once`, `--system odoo`). Jobs are processed
+  oldest first. A job is claimed (`processing`, committed) before the adapter call, so a
+  change made meanwhile gets a new job; a job stuck in `processing` after a crash is claimed
+  again after `SYNC_CLAIM_TIMEOUT_SECONDS`. No Docker service yet: it comes with the first
+  real adapter.
+- **At least once, current state:** the adapter receives the record as it is when the job
+  runs (a deleted record → `delete`), so a job sent twice is harmless. `push` must be
+  idempotent: store `ctx.link_id` on the external record and look it up before creating.
+- **Errors:** `SyncError` → retried after 30s, 60s, 120s… (max 1h, `SYNC_*` settings), up
+  to `SYNC_MAX_ATTEMPTS`; `PermanentSyncError` → fails now. A failed job marks the link
+  `error` and emits `integration.sync_failed`.
+- **Dependencies:** a deal needs its contact's external id: use
+  `ctx.require_external_id("contact", deal.contact_id)`, which raises `SyncError` until the
+  contact is synced, so the deal's job is retried.
+- **Read (`integrations.read`, admins only):** `GET /api/integrations/status` (queue counts
+  per system), `GET /api/integrations/refs/{record_type}/{record_id}` (a record's links),
+  `GET /api/integrations/outbox` (filters: `status`, `system`, `record_type`, `record_id`).
+
 ## Events
 
 ```python
@@ -155,7 +227,8 @@ module = CRMModule(..., on_load=lambda: bus.subscribe("contact.created", notify_
 ```
 
 Handlers run after the commit, synchronously; a failing handler is logged and never breaks
-the request. For Odoo sync with retries we'll swap in an outbox table + worker.
+the request, so a handler can miss events: never use them to sync with an external system
+(see Integrations).
 
 ## Frontend (Next.js) client
 
@@ -181,8 +254,9 @@ to build the menu from the modules enabled in the deployment.
 | ✅ | Custom fields: definitions per record type, `custom_data` validation (contacts, deals) |
 | ⬜ | Tags (polymorphic) |
 | ⬜ | Activities: notes, tasks, calls, attachments (polymorphic `entity_type` / `entity_id`) |
-| ⬜ | Audit log (subscribe to events) |
-| ⬜ | Integrations: `external_refs` table + adapter interface (Odoo JSON-2 first) |
+| ✅ | Audit log: same-transaction entries for `Audited` models, old/new values, read API |
+| ✅ | Integrations: `external_refs`, adapter interface, sync outbox + worker with retries |
+| ⬜ | Odoo adapter (`modules/odoo`, JSON-2 API) + `sync` worker service in Docker |
 | ⬜ | Refresh tokens / httpOnly cookie auth for Next.js |
 | ⬜ | Production Dockerfile (`uv sync --no-dev`, non-root user) |
 

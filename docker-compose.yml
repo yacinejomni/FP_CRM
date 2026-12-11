@@ -33,7 +33,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    command: sh -c "alembic upgrade head && uvicorn crm_core.main:app --host 0.0.0.0 --port 8000 --reload"
+    # Migrations, then seed (idempotent: permissions, default roles, on_seed data), then the API.
+    command: sh -c "alembic upgrade head && python -m crm_core.cli seed && uvicorn crm_core.main:app --host 0.0.0.0 --port 8000 --reload"
 
 volumes:
   pgdata:

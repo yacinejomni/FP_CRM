@@ -2,7 +2,7 @@ from sqlalchemy import Column, ForeignKey, String, Table, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from crm_core.db import Base
-from crm_core.mixins import Timestamped, UUIDPrimaryKey
+from crm_core.mixins import Audited, Timestamped, UUIDPrimaryKey
 
 user_roles = Table(
     "user_roles",
@@ -23,8 +23,11 @@ role_permissions = Table(
 )
 
 
-class User(UUIDPrimaryKey, Timestamped, Base):
+class User(UUIDPrimaryKey, Timestamped, Audited, Base):
     __tablename__ = "users"
+    __audit_type__ = "user"
+    __audit_exclude__ = frozenset({"hashed_password"})  # a change is logged as redacted
+    __audit_relationships__ = ("roles",)
 
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(255))
@@ -38,8 +41,10 @@ class User(UUIDPrimaryKey, Timestamped, Base):
     )
 
 
-class Role(UUIDPrimaryKey, Timestamped, Base):
+class Role(UUIDPrimaryKey, Timestamped, Audited, Base):
     __tablename__ = "roles"
+    __audit_type__ = "role"
+    __audit_relationships__ = ("permissions",)
 
     name: Mapped[str] = mapped_column(String(100), unique=True)
     description: Mapped[str] = mapped_column(String(255), default="", server_default="")

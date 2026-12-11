@@ -5,7 +5,15 @@ from sqlalchemy import Enum, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crm_core.db import Base
-from crm_core.mixins import CreatedBy, CustomData, Owned, SoftDelete, Timestamped, UUIDPrimaryKey
+from crm_core.mixins import (
+    Audited,
+    CreatedBy,
+    CustomData,
+    Owned,
+    SoftDelete,
+    Timestamped,
+    UUIDPrimaryKey,
+)
 
 # Record type under which custom fields are defined for contacts (see custom_fields).
 CONTACT_RECORD_TYPE = "contact"
@@ -16,13 +24,14 @@ class ContactKind(StrEnum):
     COMPANY = "company"
 
 
-class Contact(UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData, Base):
+class Contact(UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData, Audited, Base):
     """A person or a company. Business roles (buyer, seller, tenant, supplier...) are NOT
     stored here: modules add them in their own tables, so the core stays generic.
 
     Roughly maps to Odoo's `res.partner` (see crm_core/integrations later)."""
 
     __tablename__ = "contacts"
+    __audit_type__ = CONTACT_RECORD_TYPE
 
     # native_enum=False -> stored as VARCHAR: adding a value later needs no enum migration.
     kind: Mapped[ContactKind] = mapped_column(

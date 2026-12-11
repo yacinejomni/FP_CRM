@@ -6,11 +6,13 @@ class Property(UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CustomData, Base)
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from sqlalchemy import DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column
+
+from crm_core.db import Base
 
 
 class UUIDPrimaryKey:
@@ -56,3 +58,41 @@ class CustomData:
     """Client-specific extra fields without a migration (validated later by custom_fields)."""
 
     custom_data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+
+
+class Audited:
+    """Every create, update and delete of this model is written to `audit_log` in the same
+    transaction as the change (session hooks in crm_core/audit). Adding the mixin is all a
+    model needs; the audit package never imports it.
+
+    - `__audit_type__`: record type in the log (default: the table name).
+    - `__audit_exclude__`: fields whose values are never stored; a change to them is
+      recorded as {"redacted": true}. Names containing password/secret/token/api_key are
+      always treated this way.
+    - `__audit_relationships__`: many-to-many collections to record as added/removed ids.
+
+    Never change audited rows with bulk `update()` / `delete()` statements: they bypass
+    the session hooks, so they are refused.
+    """
+
+    __audit_type__: ClassVar[str | None] = None
+    __audit_exclude__: ClassVar[frozenset[str]] = frozenset()
+    __audit_relationships__: ClassVar[tuple[str, ...]] = ()
+
+
+# Record types of Audited models, shared by the audit log and the sync queue so neither
+# has to import the features (or each other).
+
+
+def record_type_of(cls: type) -> str:
+    """Record type of an Audited model: `__audit_type__`, else its table name."""
+    return cls.__audit_type__ or cls.__tablename__
+
+
+def audited_models() -> list[type]:
+    """Every loaded model using the Audited mixin."""
+    return [m.class_ for m in Base.registry.mappers if issubclass(m.class_, Audited)]
+
+
+def model_for_record_type(record_type: str) -> type | None:
+    return next((m for m in audited_models() if record_type_of(m) == record_type), None)

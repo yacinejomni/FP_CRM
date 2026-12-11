@@ -1,4 +1,6 @@
+import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends
@@ -47,3 +49,27 @@ def get_db() -> Iterator[Session]:
 
 
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+# --- who is changing data through this session (read by the audit log) -------------------
+
+
+@dataclass(frozen=True)
+class Actor:
+    user_id: uuid.UUID | None
+    source: str  # "api", "cli:seed", "cli:demo", "system", ...
+
+
+SYSTEM_ACTOR = Actor(user_id=None, source="system")
+_ACTOR_KEY = "crm_actor"
+
+
+def set_actor(session: Session, user_id: uuid.UUID | None, source: str) -> None:
+    """Record who acts through this session. Stored on the session, not in a ContextVar:
+    FastAPI runs sync dependencies and endpoints in separate threadpool calls with copied
+    contexts, but both receive the same request session."""
+    session.info[_ACTOR_KEY] = Actor(user_id=user_id, source=source)
+
+
+def get_actor(session: Session) -> Actor:
+    return session.info.get(_ACTOR_KEY, SYSTEM_ACTOR)

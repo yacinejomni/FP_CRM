@@ -12,8 +12,8 @@ has to know they exist.
     bus.subscribe("contact.*", push_to_odoo)
 
 Handlers run synchronously, after the DB commit, and a failing handler never breaks the
-request. When we need retries/async (e.g. Odoo is down), swap this for an outbox table
-+ a worker without changing the call sites.
+request, so a handler can miss events (process stopped, external system down). Never use
+it to sync with an external system: use crm_core/integrations (outbox + worker, retried).
 """
 
 import fnmatch

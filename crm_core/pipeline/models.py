@@ -19,7 +19,15 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from crm_core.db import Base
-from crm_core.mixins import CreatedBy, CustomData, Owned, SoftDelete, Timestamped, UUIDPrimaryKey
+from crm_core.mixins import (
+    Audited,
+    CreatedBy,
+    CustomData,
+    Owned,
+    SoftDelete,
+    Timestamped,
+    UUIDPrimaryKey,
+)
 
 # Record type under which custom fields are defined for deals (see custom_fields).
 DEAL_RECORD_TYPE = "deal"
@@ -31,11 +39,12 @@ class DealStatus(StrEnum):
     LOST = "lost"
 
 
-class Pipeline(UUIDPrimaryKey, Timestamped, SoftDelete, Base):
+class Pipeline(UUIDPrimaryKey, Timestamped, SoftDelete, Audited, Base):
     """A sales process: an ordered list of stages. Exactly one pipeline is the default
     (used when a deal is created without a pipeline)."""
 
     __tablename__ = "pipelines"
+    __audit_type__ = "pipeline"
     __table_args__ = (
         # At most one live default pipeline, enforced by the DB (partial unique index).
         Index(
@@ -58,10 +67,11 @@ class Pipeline(UUIDPrimaryKey, Timestamped, SoftDelete, Base):
     )
 
 
-class Stage(UUIDPrimaryKey, Timestamped, SoftDelete, Base):
+class Stage(UUIDPrimaryKey, Timestamped, SoftDelete, Audited, Base):
     """A column of a pipeline. `is_won` / `is_lost` stages close the deals they contain."""
 
     __tablename__ = "pipeline_stages"
+    __audit_type__ = "pipeline_stage"
     __table_args__ = (
         CheckConstraint("probability BETWEEN 0 AND 100", name="probability_range"),
         CheckConstraint("NOT (is_won AND is_lost)", name="not_won_and_lost"),
@@ -79,13 +89,14 @@ class Stage(UUIDPrimaryKey, Timestamped, SoftDelete, Base):
     is_lost: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
-class Deal(UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData, Base):
+class Deal(UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData, Audited, Base):
     """An opportunity moving through a pipeline. Business details (property, budget...)
     belong to module tables or `custom_data`, never here.
 
     Roughly maps to Odoo's `crm.lead` (type opportunity)."""
 
     __tablename__ = "deals"
+    __audit_type__ = DEAL_RECORD_TYPE
     __table_args__ = (CheckConstraint("value >= 0", name="value_not_negative"),)
 
     title: Mapped[str] = mapped_column(String(255), index=True)
@@ -126,7 +137,8 @@ def _utcnow() -> datetime:
 
 
 class DealStageHistory(UUIDPrimaryKey, Base):
-    """One row per stage a deal entered (from_stage_id is NULL for the creation)."""
+    """One row per stage a deal entered (from_stage_id is NULL for the creation).
+    Not Audited: it is itself a history, and the deal's own audit entry covers the move."""
 
     __tablename__ = "deal_stage_history"
 

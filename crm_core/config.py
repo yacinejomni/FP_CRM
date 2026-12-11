@@ -29,6 +29,16 @@ class Settings(BaseSettings):
     # ISO 4217 code used for deals created without an explicit currency.
     default_currency: str = "EUR"
 
+    # Sync worker (`python -m crm_core.cli sync`): retries wait base * 2^(attempt-1) seconds,
+    # capped at the max; a job gives up after sync_max_attempts. A job left "processing"
+    # longer than sync_claim_timeout_seconds (worker crash) is claimed again: keep it well
+    # above the slowest adapter call.
+    sync_max_attempts: int = 8
+    sync_retry_base_seconds: int = 30
+    sync_retry_max_seconds: int = 3600
+    sync_claim_timeout_seconds: int = 600
+    sync_poll_seconds: int = 10
+
     # Comma-separated list of allowed frontend origins (Next.js dev server by default).
     cors_origins: str = "http://localhost:3000"
 

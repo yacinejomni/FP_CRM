@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from crm_core.common.pagination import PageParams, paginate
@@ -93,17 +93,15 @@ def get_pipeline(db: Session, pipeline_id: uuid.UUID) -> Pipeline:
 
 
 def _clear_default(db: Session) -> None:
-    db.execute(
-        update(Pipeline)
-        .where(Pipeline.is_default.is_(True), Pipeline.deleted_at.is_(None))
-        .values(is_default=False)
-        .execution_options(synchronize_session="fetch")
-    )
+    # Attribute changes, not a bulk UPDATE: bulk statements bypass the audit log.
+    for pipeline in db.scalars(_live_pipelines().where(Pipeline.is_default.is_(True))):
+        pipeline.is_default = False
+    db.flush()  # before the new default is written, or the partial unique index rejects it
 
 
 def _new_pipeline(db: Session, name: str, is_default: bool, stages) -> Pipeline:
     if is_default:
-        _clear_default(db)  # before the insert, or the partial unique index rejects it
+        _clear_default(db)
     pipeline = Pipeline(name=name, is_default=is_default)
     db.add(pipeline)
     db.flush()
@@ -135,7 +133,6 @@ def update_pipeline(
             )
         if not pipeline.is_default:
             _clear_default(db)
-            db.flush()
             pipeline.is_default = True
     for field, value in changes.items():
         setattr(pipeline, field, value)

@@ -58,3 +58,24 @@ name = "custom_fields must not import the features that use it"
 type = "forbidden"
 source_modules = ["crm_core.custom_fields"]
 forbidden_modules = ["crm_core.contacts", "crm_core.pipeline"]
+
+# Models opt in to auditing with the Audited mixin (crm_core.mixins): the audit package
+# never knows the features it records.
+[[tool.importlinter.contracts]]
+name = "audit must not import the features it audits"
+type = "forbidden"
+source_modules = ["crm_core.audit"]
+forbidden_modules = ["crm_core.contacts", "crm_core.pipeline", "crm_core.custom_fields"]
+
+# Integrations sync records it only knows by record type, through adapters registered by
+# modules: it never imports the features it syncs, nor the audit log.
+[[tool.importlinter.contracts]]
+name = "integrations must not import the features it syncs"
+type = "forbidden"
+source_modules = ["crm_core.integrations"]
+forbidden_modules = [
+    "crm_core.contacts",
+    "crm_core.pipeline",
+    "crm_core.custom_fields",
+    "crm_core.audit",
+]

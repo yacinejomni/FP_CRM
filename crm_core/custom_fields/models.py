@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from crm_core.db import Base
-from crm_core.mixins import SoftDelete, Timestamped, UUIDPrimaryKey
+from crm_core.mixins import Audited, SoftDelete, Timestamped, UUIDPrimaryKey
 
 
 class CustomFieldType(StrEnum):
@@ -17,13 +17,14 @@ class CustomFieldType(StrEnum):
     CHOICE = "choice"
 
 
-class CustomFieldDefinition(UUIDPrimaryKey, Timestamped, SoftDelete, Base):
+class CustomFieldDefinition(UUIDPrimaryKey, Timestamped, SoftDelete, Audited, Base):
     """An admin-defined field of a record type (contact, deal, ...). Values live in the
     record's `custom_data` JSONB under `key`; this row only describes and validates them.
 
     Record types are declared by the modules that own them (`CRMModule.record_types`)."""
 
     __tablename__ = "custom_field_definitions"
+    __audit_type__ = "custom_field"
     __table_args__ = (
         # Covers deleted rows too: a key is never reused, so values stored under it are
         # never reinterpreted by a new field of another type.

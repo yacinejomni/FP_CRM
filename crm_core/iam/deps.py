@@ -13,7 +13,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import Select
 
-from crm_core.db import DbSession
+from crm_core.db import DbSession, set_actor
 from crm_core.iam.models import User
 from crm_core.iam.security import decode_access_token
 
@@ -40,6 +40,7 @@ def get_current_user(db: DbSession, token: Annotated[str, Depends(oauth2_scheme)
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise unauthorized
+    set_actor(db, user.id, "api")  # the audit log records this user for the request's changes
     return user
 
 

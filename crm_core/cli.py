@@ -3,17 +3,19 @@
 uv run python -m crm_core.cli seed                 # permissions + default roles
 uv run python -m crm_core.cli create-admin --email admin@example.com --password secret123
 uv run python -m crm_core.cli demo --contacts 50 --deals 30   # fake data (dev only)
+uv run python -m crm_core.cli sync [--once] [--system odoo]    # send queued sync jobs
 """
 
 import argparse
 import getpass
 import random
 import sys
+import time
 
 from sqlalchemy import select
 
 from crm_core.config import get_settings
-from crm_core.db import get_session_factory
+from crm_core.db import get_session_factory, set_actor
 from crm_core.modules import load_modules
 
 
@@ -25,6 +27,7 @@ def cmd_seed(_: argparse.Namespace) -> None:
     from crm_core.iam import service
 
     with get_session_factory()() as db:
+        set_actor(db, None, "cli:seed")  # audit log: no user, made by this command
         service.seed(db, _modules())
     print("Permissions and default roles are up to date.")
 
@@ -35,6 +38,7 @@ def cmd_create_admin(args: argparse.Namespace) -> None:
 
     password = args.password or getpass.getpass("Password: ")
     with get_session_factory()() as db:
+        set_actor(db, None, "cli:create-admin")
         service.seed(db, _modules())
         admin_role = db.scalar(select(Role).where(Role.name == service.ADMIN_ROLE))
         try:
@@ -64,6 +68,7 @@ def cmd_demo(args: argparse.Namespace) -> None:
 
     fake = Faker(["fr_FR"])
     with get_session_factory()() as db:
+        set_actor(db, None, "cli:demo")
         service.seed(db, _modules())
         agent_role = db.scalar(select(Role).where(Role.name == "agent"))
         agents = list(db.scalars(select(User).where(User.email.like("agent%@demo.example.com"))))
@@ -133,6 +138,29 @@ def cmd_demo(args: argparse.Namespace) -> None:
     print("Demo data created. Agents: agent1..3@demo.example.com / password123")
 
 
+def cmd_sync(args: argparse.Namespace) -> None:
+    from crm_core.integrations import worker
+
+    settings = get_settings()
+    _modules()  # registers the sync adapters of the enabled modules
+    adapters = worker.build_adapters(settings, args.system)
+    if not adapters:
+        print("No sync adapter is enabled" + (f" for '{args.system}'." if args.system else "."))
+        return
+    print(f"Syncing with {', '.join(sorted(adapters))}.")
+    try:
+        while True:
+            summary = worker.run_once(get_session_factory(), adapters, settings, limit=args.limit)
+            if summary.total or args.once:
+                print(f"Sync: {summary}.", flush=True)
+            if args.once:
+                return
+            if summary.total < args.limit:  # queue drained: wait for new jobs
+                time.sleep(settings.sync_poll_seconds)
+    except KeyboardInterrupt:
+        print("Sync worker stopped.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="crm")
     sub = parser.add_subparsers(required=True)
@@ -149,6 +177,12 @@ def main() -> None:
     demo.add_argument("--contacts", type=int, default=50)
     demo.add_argument("--deals", type=int, default=30)
     demo.set_defaults(func=cmd_demo)
+
+    sync = sub.add_parser("sync", help="Send queued changes to external systems (worker)")
+    sync.add_argument("--once", action="store_true", help="Process due jobs once and exit")
+    sync.add_argument("--system", help="Only this external system")
+    sync.add_argument("--limit", type=int, default=100, help="Jobs per batch")
+    sync.set_defaults(func=cmd_sync)
 
     args = parser.parse_args()
     args.func(args)

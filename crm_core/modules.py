@@ -6,18 +6,25 @@ the ENABLED_MODULES setting, so a new CRM project = same core + a different modu
 """
 
 import importlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
+if TYPE_CHECKING:
+    from crm_core.integrations.adapters import SyncAdapterFactory
+
 # Always loaded, in this order. Add new core features here (pipeline, activities, ...).
 CORE_MODULE_PATHS: tuple[str, ...] = (
     "crm_core.iam",
+    "crm_core.audit",
     "crm_core.custom_fields",
     "crm_core.contacts",
     "crm_core.pipeline",
+    "crm_core.integrations",
 )
 
 # Business modules live in this top-level package: modules/<name>/__init__.py
@@ -44,10 +51,23 @@ class CRMModule:
     # Called by `seed` (after permissions and roles), in dependency order, to create default
     # data such as the default pipeline. Must be idempotent: seed can run many times.
     on_seed: Callable[[Session], None] | None = None
+    # External systems this module syncs with: adapter classes implementing
+    # crm_core.integrations.adapters.SyncAdapter (e.g. a future modules/odoo).
+    sync_adapters: list["SyncAdapterFactory"] = field(default_factory=list)
 
 
 class ModuleLoadError(RuntimeError):
     pass
+
+
+# Sync adapters of the modules loaded by the last load_modules() call (API, CLI, Alembic and
+# tests all call it), read by the integrations flush hook and the sync worker.
+_active_sync_adapters: Mapping[str, "SyncAdapterFactory"] = MappingProxyType({})
+
+
+def active_sync_adapters() -> Mapping[str, "SyncAdapterFactory"]:
+    """system name -> adapter class, for the loaded modules."""
+    return _active_sync_adapters
 
 
 def _import_module_object(path: str) -> CRMModule:
@@ -110,6 +130,8 @@ def load_modules(enabled: Iterable[str]) -> list[CRMModule]:
                 f"Module '{module.name}' depends on {missing}, which are not enabled"
             )
     all_record_types(loaded.values())  # fail at startup on a duplicate record type
+    global _active_sync_adapters
+    _active_sync_adapters = MappingProxyType(all_sync_adapters(loaded.values()))
     return _sort_by_dependencies(loaded)
 
 
@@ -137,4 +159,20 @@ def all_record_types(modules: Iterable[CRMModule]) -> dict[str, str]:
                 )
             result[record_type] = label
             owners[record_type] = module.name
+    return result
+
+
+def all_sync_adapters(modules: Iterable[CRMModule]) -> dict[str, "SyncAdapterFactory"]:
+    """system name -> adapter class; one adapter per external system."""
+    result: dict[str, SyncAdapterFactory] = {}
+    owners: dict[str, str] = {}
+    for module in modules:
+        for adapter in module.sync_adapters:
+            if adapter.system in result:
+                raise ModuleLoadError(
+                    f"Sync adapter for '{adapter.system}' registered by both "
+                    f"'{owners[adapter.system]}' and '{module.name}'"
+                )
+            result[adapter.system] = adapter
+            owners[adapter.system] = module.name
     return result

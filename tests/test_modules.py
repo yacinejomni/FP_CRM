@@ -6,13 +6,16 @@ from crm_core.modules import (
     ModuleLoadError,
     _sort_by_dependencies,
     all_record_types,
+    all_sync_adapters,
     load_modules,
 )
+
+CORE = ["iam", "audit", "custom_fields", "contacts", "pipeline", "integrations"]
 
 
 def test_core_and_enabled_modules_load_in_dependency_order():
     names = [m.name for m in load_modules(["real_estate"])]
-    assert names == ["iam", "custom_fields", "contacts", "pipeline", "real_estate"]
+    assert names == [*CORE, "real_estate"]
 
 
 def test_unknown_module_fails_clearly():
@@ -29,7 +32,7 @@ def test_circular_dependency_is_detected():
 
 def test_modules_endpoint(client):
     names = [m["name"] for m in client.get("/api/modules").json()]
-    assert names == ["iam", "custom_fields", "contacts", "pipeline", "real_estate"]
+    assert names == [*CORE, "real_estate"]
 
 
 def test_seed_hooks_run_in_dependency_order(db):
@@ -46,3 +49,15 @@ def test_record_types_are_unique_across_modules():
     assert all_record_types([a]) == {"thing": "Thing"}
     with pytest.raises(ModuleLoadError, match="'thing' declared by both 'a' and 'b'"):
         all_record_types([a, b])
+
+
+def test_one_sync_adapter_per_system():
+    class Odoo:
+        system = "odoo"
+        record_types = frozenset({"contact"})
+
+    a = CRMModule(name="a", label="A", sync_adapters=[Odoo])
+    b = CRMModule(name="b", label="B", sync_adapters=[Odoo])
+    assert all_sync_adapters([a]) == {"odoo": Odoo}
+    with pytest.raises(ModuleLoadError, match="'odoo' registered by both 'a' and 'b'"):
+        all_sync_adapters([a, b])

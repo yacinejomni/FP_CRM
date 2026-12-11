@@ -19,8 +19,9 @@ lint-imports                                  # core must not import modules/
 alembic revision --autogenerate -m "message"  # after any model change, then REVIEW the file
 alembic upgrade head
 alembic check                                 # fails if models and migrations differ
-python -m crm_core.cli seed                   # sync permissions + default roles
+python -m crm_core.cli seed                   # permissions, default roles, on_seed (auto at container start)
 python -m crm_core.cli demo --contacts 50 --deals 30  # fake data (dev only)
+python -m crm_core.cli sync [--once]                  # send queued changes to external systems
 ```
 
 Before saying a task is done, run: `ruff check . && ruff format --check . && lint-imports && pytest && alembic check`.
@@ -34,7 +35,8 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
 - `crm_core/main.py` — `create_app(settings)` mounts every module's routers under `/api`.
 - `crm_core/db.py` — `Base` (naming convention), `get_db`, `DbSession` dependency.
 - `crm_core/mixins.py` — `UUIDPrimaryKey`, `Timestamped`, `SoftDelete`, `Owned` (owner_id),
-  `CreatedBy`, `CustomData` (JSONB). Compose them on models.
+  `CreatedBy`, `CustomData` (JSONB), `Audited`. Compose them on models. `record_type_of()` /
+  `model_for_record_type()` map Audited models to record types (audit, integrations).
 - `crm_core/events.py` — `bus.emit("contact.created", id=..., by=...)` after commit;
   `bus.subscribe("contact.*", handler)`. Handler errors are logged, never raised.
 - `crm_core/iam/` — users, JWT login, roles, permissions. `require("x.read")` dependency
@@ -43,6 +45,14 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
   date, choice). `clean_custom_data(db, record_type, changes, current=...)` validates and
   merges `custom_data`; routers turn `CustomDataInvalid` into a 422 (FastAPI error format).
   Never imports the features that use it (lint-imports contract).
+- `crm_core/audit/` — `before_flush` hooks write `audit_log` rows (old/new values) for every
+  `Audited` model in the same transaction as the change. Who: `set_actor(session, user_id,
+  source)` in `crm_core/db.py` (iam sets it per request, the CLI per command; default
+  "system"). Bulk `update()`/`delete()`/`insert()` on audited models raise `AuditError`.
+- `crm_core/integrations/` — `ExternalRef` (record ↔ external id per system) and a sync
+  outbox: a `before_flush` hook queues a `SyncJob` for each change to an `Audited` record a
+  loaded adapter handles; `cli sync` (worker.py) sends them oldest first, with retries.
+  Adapters (`adapters.SyncAdapter`) come from modules via `CRMModule.sync_adapters`.
 - `crm_core/contacts/` — **the reference pattern. Copy it for every new feature.**
 - `crm_core/pipeline/` — pipelines, stages, deals, stage history, kanban. Deal status /
   closed_at / lost_reason are derived from stage flags by `apply_stage_status()`; stage
@@ -74,11 +84,18 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
     (`{"deal": "Deal"}`) and its service calls `clean_custom_data()` on create and update
     (PATCH: merge semantics, pass `current=record.custom_data`); its router maps
     `CustomDataInvalid` to 422. Never write `custom_data` without validating it.
+13. Business records use the `Audited` mixin (set `__audit_type__`; list secret columns in
+    `__audit_exclude__`). Change audited rows through the ORM only: no bulk statements.
+    A new column type must be handled by `audit.listeners.to_json()` (a test checks it).
+14. Never call an external system from a request or an event handler: implement a
+    `SyncAdapter` in a module and let the outbox + `sync` worker send changes. Adapters are
+    idempotent (at-least-once delivery) and raise `SyncError` to be retried, e.g. when a
+    record they depend on has no external id yet (`ctx.require_external_id()`).
 
 ## Status and next steps
 
 Done: foundation, IAM (users, roles, permissions, owner scoping), module system, event bus,
-contacts, pipeline, custom fields. 62 tests passing.
+contacts, pipeline, custom fields, audit log, integrations. 107 tests passing.
 
 To build next (in this order unless told otherwise):
 
@@ -94,9 +111,11 @@ To build next (in this order unless told otherwise):
    and is visible to the user.
 4. ✅ **Custom fields**: field definitions per entity type (text, number, boolean, date,
    choice); validate `custom_data` on create/update.
-5. **Audit log**: subscribe to events; store who/what/when/changed fields; read per record.
-6. **Integrations**: `ExternalRef(entity_type, entity_id, system, external_id, synced_at)` +
-   an adapter `Protocol`. No real Odoo calls yet (Odoo 19+ external API is JSON-2).
+5. ✅ **Audit log**: who/what/when/changed fields (old/new), written in the same transaction
+   by session hooks on `Audited` models (not the event bus); read per record and filtered.
+6. ✅ **Integrations**: `ExternalRef` (system, external id, sync status, last error) + an
+   adapter `Protocol` + same-transaction outbox and `sync` worker (retries, claim timeout).
+   No real Odoo calls yet (Odoo 19+ external API is JSON-2): that is `modules/odoo`.
 
 For each: plan first, then implement following the contacts pattern, add the migration,
 add tests, update the README roadmap.
