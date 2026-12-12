@@ -35,7 +35,7 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
 - `crm_core/main.py` — `create_app(settings)` mounts every module's routers under `/api`.
 - `crm_core/db.py` — `Base` (naming convention), `get_db`, `DbSession` dependency.
 - `crm_core/mixins.py` — `UUIDPrimaryKey`, `Timestamped`, `SoftDelete`, `Owned` (owner_id),
-  `CreatedBy`, `CustomData` (JSONB), `Audited`. Compose them on models. `record_type_of()` /
+  `CreatedBy`, `CustomData` (JSONB), `Audited`, `PreciseCreatedAt`. Compose them on models. `record_type_of()` /
   `model_for_record_type()` map Audited models to record types (audit, integrations).
 - `crm_core/events.py` — `bus.emit("contact.created", id=..., by=...)` after commit;
   `bus.subscribe("contact.*", handler)`. Handler errors are logged, never raised.
@@ -59,6 +59,11 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
 - `crm_core/tags/` — `Tag` (unique lower(name), colour) + `Tagging(record_type, record_id)`.
   Taggable models declare `tags = tagged_relationship(...)` (selectinload in lists) and
   filter with `filter_by_tags()`. Tags never import the features that use them.
+- `crm_core/activities/` — notes, tasks, calls, meetings (one table, `type`); visible via
+  the linked record (records.py), assignee or creator; my tasks; record timeline. Declares
+  `record_access["activity"]` so files can be attached to activities.
+- `crm_core/attachments/` — files on any record type; `FileStorage` (storage.py, local
+  folder = `attachments` volume, back it up with the DB); size/type limits from settings.
 - `crm_core/contacts/` — **the reference pattern. Copy it for every new feature.**
 - `crm_core/pipeline/` — pipelines, stages, deals, stage history, kanban. Deal status /
   closed_at / lost_reason are derived from stage flags by `apply_stage_status()`; stage
@@ -101,11 +106,14 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
     `record_access` in its `CRMModule` (visible ids, read permission checked). Code linking
     to records of any type checks them with `crm_core.records`, never by importing the
     owning feature; a record the user can't see is a 404.
+16. Models listed newest first use `PreciseCreatedAt` (before `Timestamped` in the bases):
+    Postgres now() is frozen per transaction, so rows created together would tie.
 
 ## Status and next steps
 
 Done: foundation, IAM (users, roles, permissions, owner scoping), module system, event bus,
-contacts, pipeline, custom fields, audit log, integrations, tags. 125 tests passing.
+contacts, pipeline, custom fields, audit log, integrations, tags, activities,
+attachments. 157 tests passing.
 
 To build next (in this order unless told otherwise):
 
@@ -117,9 +125,9 @@ To build next (in this order unless told otherwise):
    (deals grouped by stage with counts and value totals). Seed a default pipeline.
 2. ✅ **Tags**: `Tag` + polymorphic `Tagging(record_type, record_id)`; filter lists by tag;
    record access through `crm_core/records.py`.
-3. **Activities**: notes, tasks (due date, assignee, done), calls, attachments — polymorphic
-   (`entity_type`, `entity_id`); "my tasks" endpoint. Validate that the target entity exists
-   and is visible to the user.
+3. ✅ **Activities**: notes, tasks, calls, meetings linked to any record type (visibility
+   through `crm_core/records.py`); "my tasks" grouped by due date; record timeline;
+   attachments in their own package (`crm_core/attachments/`).
 4. ✅ **Custom fields**: field definitions per entity type (text, number, boolean, date,
    choice); validate `custom_data` on create/update.
 5. ✅ **Audit log**: who/what/when/changed fields (old/new), written in the same transaction

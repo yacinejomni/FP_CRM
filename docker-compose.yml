@@ -30,6 +30,8 @@ services:
       - "8000:8000"
     volumes:
       - .:/app
+      # Uploaded files. Back this volume up WITH the database (see README, Attachments).
+      - attachments:/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -38,3 +40,4 @@ services:
 
 volumes:
   pgdata:
+  attachments:

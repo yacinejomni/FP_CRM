@@ -8,3 +8,4 @@ __pycache__/
 .vscode/
 *.log
 .import_linter_cache/
+data/

@@ -58,6 +58,8 @@ crm_core/                  # THE CORE — generic, never imports from modules/
   integrations/            # external ids, sync outbox + worker, adapter interface
   tags/                    # tags on any record type, ?tag= filters
   records.py               # record access registry: "can this user see that record?"
+  activities/              # notes, tasks, calls, meetings; my tasks; record timeline
+  attachments/             # files on any record or activity; FileStorage (local folder)
   contacts/                # people + companies  <-- REFERENCE PATTERN for new features
   pipeline/                # pipelines, stages, deals, stage history, kanban
 modules/
@@ -84,8 +86,8 @@ tests/                     # pytest, real Postgres, each test rolled back
 8. **Never call an external system from a request or an event handler.** Write an adapter
    and let the outbox + `sync` worker send the changes (see Integrations).
 9. **A record type others can point to declares its access.** The owning module sets
-   `record_access` so tags (and later activities and attachments) can check visibility
-   without importing it (see Record access).
+   `record_access` so tags, activities and attachments can check visibility without
+   importing it (see Record access).
 
 ## Permissions model
 
@@ -220,6 +222,55 @@ any record type with declared access.
   `tag.deleted` with the number of records untagged. Tags are audited; taggings are not
   (they keep who and when, and emit `record.tagged` / `record.untagged`).
 
+## Activities
+
+Notes, tasks, calls and meetings (`crm_core/activities/`), in one table with a `type`.
+
+- **Fields:** subject (required except for notes, which need a body), body, linked record
+  (`record_type` + `record_id`, required except for tasks), assignee (tasks and meetings
+  default to you; assigning someone else needs `activities.assign`). Tasks and meetings
+  have `due_at` / `done_at`; calls have direction, outcome and duration. A field that
+  doesn't belong to the type is a 422. The type and the linked record never change.
+- **Who sees an activity:** `activities.view_all`, or anyone who can see its record, is its
+  assignee, or created it.
+- **Endpoints (`activities.*`):** `GET/POST /api/activities` (filters `type`, `record_type`,
+  `record_id`, `assignee_id`, `open`), `GET/PATCH/DELETE /api/activities/{id}`,
+  `POST /api/activities/{id}/complete` and `/reopen` (tasks and meetings),
+  `GET /api/activities/my-tasks?tz=Africa/Tunis` (your open tasks: `overdue`, `today`,
+  `upcoming`, `no_due_date`; default timezone `DEFAULT_TIMEZONE`),
+  `GET /api/activities/timeline/{record_type}/{record_id}` (newest first).
+- **Events:** `activity.created/updated/deleted`, `task.completed/reopened`,
+  `meeting.completed/reopened`. Activities are audited. Reminders come later.
+
+## Attachments
+
+Files on any record type with declared access, activities included
+(`crm_core/attachments/`).
+
+- **Endpoints:** `POST /api/attachments/records/{record_type}/{record_id}` (multipart field
+  `file`), `GET` the same path (list), `GET /api/attachments/{id}/download`,
+  `DELETE /api/attachments/{id}` (soft delete: the file is kept). Same visibility as the
+  record: someone else's file is a 404. Permissions `attachments.read/create/delete`.
+- **Limits:** `ATTACHMENT_MAX_BYTES` (default 10 MB, 413 above) and
+  `ATTACHMENT_ALLOWED_TYPES` (extensions; default includes iPhone photos `heic`/`heif`;
+  415 otherwise). HTML, SVG and scripts are refused even if listed. The stored content type
+  comes from the extension, never from the browser, and downloads are always sent as
+  `attachment` with `nosniff`. Uploads are received in full before the size check: in
+  production also cap the request body at the reverse proxy (e.g. nginx
+  `client_max_body_size`).
+- **Storage:** `FileStorage` interface (`save`, `open`, `delete`); `LocalFileStorage` writes
+  under `STORAGE_LOCAL_PATH`, the `attachments` Docker volume. An S3-compatible storage can
+  be added behind the same interface.
+
+### Backups: database and attachments together
+
+The database holds each attachment's row (name, size, checksum, storage key); the
+`attachments` volume holds the bytes. **Back them up together, at the same moment, and
+restore them together.** Restoring one without the other breaks attachments: rows whose
+file is gone (downloads answer 404 "The file is missing from storage" and log an error),
+or files no row points to (wasted space, invisible in the app). Each row's `sha256` lets
+you check a restored file.
+
 ## Integrations (external systems)
 
 `crm_core/integrations/` links core records to their ids in external systems (Odoo later)
@@ -299,7 +350,10 @@ to build the menu from the modules enabled in the deployment.
 | ✅ | Pipeline: pipelines, stages, deals, stage history, kanban, default pipeline seed |
 | ✅ | Custom fields: definitions per record type, `custom_data` validation (contacts, deals) |
 | ✅ | Tags: case-insensitive names, colours, on any record type, `?tag=` filters |
-| ⬜ | Activities: notes, tasks, calls, attachments (polymorphic `entity_type` / `entity_id`) |
+| ✅ | Activities: notes, tasks, calls, meetings; my tasks; record timeline |
+| ✅ | Attachments: files on any record or activity, size/type limits, local storage |
+| ⬜ | Reminders and notifications for tasks and meetings |
+| ⬜ | S3-compatible attachment storage; purge of soft-deleted files |
 | ✅ | Audit log: same-transaction entries for `Audited` models, old/new values, read API |
 | ✅ | Integrations: `external_refs`, adapter interface, sync outbox + worker with retries |
 | ⬜ | Odoo adapter (`modules/odoo`, JSON-2 API) + `sync` worker service in Docker |

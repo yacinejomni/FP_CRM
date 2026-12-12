@@ -26,6 +26,8 @@ CORE_MODULE_PATHS: tuple[str, ...] = (
     "crm_core.tags",
     "crm_core.contacts",
     "crm_core.pipeline",
+    "crm_core.activities",
+    "crm_core.attachments",
     "crm_core.integrations",
 )
 

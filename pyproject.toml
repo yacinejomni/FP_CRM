@@ -65,7 +65,27 @@ forbidden_modules = ["crm_core.contacts", "crm_core.pipeline"]
 name = "tags and records must not import the features that use them"
 type = "forbidden"
 source_modules = ["crm_core.tags", "crm_core.records"]
-forbidden_modules = ["crm_core.contacts", "crm_core.pipeline"]
+forbidden_modules = [
+    "crm_core.contacts",
+    "crm_core.pipeline",
+    "crm_core.activities",
+    "crm_core.attachments",
+]
+
+# Activities and attachments point to records of any type through crm_core.records; they
+# never import the features owning those records, and attachments never import activities
+# (an activity is just one more record type for them).
+[[tool.importlinter.contracts]]
+name = "activities must not import the features owning records"
+type = "forbidden"
+source_modules = ["crm_core.activities"]
+forbidden_modules = ["crm_core.contacts", "crm_core.pipeline", "crm_core.attachments"]
+
+[[tool.importlinter.contracts]]
+name = "attachments must not import the features owning records"
+type = "forbidden"
+source_modules = ["crm_core.attachments"]
+forbidden_modules = ["crm_core.contacts", "crm_core.pipeline", "crm_core.activities"]
 
 # Models opt in to auditing with the Audited mixin (crm_core.mixins): the audit package
 # never knows the features it records.

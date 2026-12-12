@@ -18,6 +18,9 @@ RUN uv sync --frozen --no-install-project
 
 COPY . .
 
+# Attachments folder (STORAGE_LOCAL_PATH); mount a volume here in production.
+RUN mkdir -p /data/attachments
+
 EXPOSE 8000
 # Migrations, then seed (idempotent: permissions, default roles, on_seed data), then the API.
 CMD ["sh", "-c", "alembic upgrade head && python -m crm_core.cli seed && uvicorn crm_core.main:app --host 0.0.0.0 --port 8000"]

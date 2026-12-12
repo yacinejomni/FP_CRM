@@ -1,5 +1,7 @@
 from functools import lru_cache
+from typing import Annotated
 
+from fastapi import Depends, Request
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_SECRET = "dev-only-insecure-secret-change-me-in-env"
@@ -39,12 +41,27 @@ class Settings(BaseSettings):
     sync_claim_timeout_seconds: int = 600
     sync_poll_seconds: int = 10
 
+    # IANA timezone used for "today" in "my tasks" when the request gives no ?tz=.
+    default_timezone: str = "UTC"
+
+    # Attachments: files live in this folder (a Docker volume: back it up WITH the database).
+    storage_local_path: str = "/data/attachments"
+    attachment_max_bytes: int = 10 * 1024 * 1024
+    # Comma-separated file extensions accepted for upload. HTML/SVG/scripts are always refused.
+    attachment_allowed_types: str = (
+        "pdf,png,jpg,jpeg,gif,webp,heic,heif,txt,csv,doc,docx,xls,xlsx,odt,ods"
+    )
+
     # Comma-separated list of allowed frontend origins (Next.js dev server by default).
     cors_origins: str = "http://localhost:3000"
 
     @property
     def enabled_modules_list(self) -> list[str]:
         return _split_csv(self.enabled_modules)
+
+    @property
+    def attachment_allowed_types_list(self) -> list[str]:
+        return [t.lower().lstrip(".") for t in _split_csv(self.attachment_allowed_types)]
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -58,3 +75,11 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def app_settings(request: Request) -> Settings:
+    """Settings of the running app (create_app(settings)): tests pass their own."""
+    return request.app.state.settings
+
+
+AppSettings = Annotated[Settings, Depends(app_settings)]
