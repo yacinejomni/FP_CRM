@@ -59,6 +59,14 @@ type = "forbidden"
 source_modules = ["crm_core.custom_fields"]
 forbidden_modules = ["crm_core.contacts", "crm_core.pipeline"]
 
+# Tags (and the record access registry) know record types only: features owning taggable
+# records import tags, never the reverse.
+[[tool.importlinter.contracts]]
+name = "tags and records must not import the features that use them"
+type = "forbidden"
+source_modules = ["crm_core.tags", "crm_core.records"]
+forbidden_modules = ["crm_core.contacts", "crm_core.pipeline"]
+
 # Models opt in to auditing with the Audited mixin (crm_core.mixins): the audit package
 # never knows the features it records.
 [[tool.importlinter.contracts]]

@@ -29,7 +29,7 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
 ## Architecture
 
 - `crm_core/modules.py` — `CRMModule` (name, depends, routers, permissions, default_roles,
-  record_types, on_load, on_seed) + `load_modules()`. `on_seed(db)` hooks run at `seed`, in
+  record_types, record_access, sync_adapters, on_load, on_seed) + `load_modules()`. `on_seed(db)` hooks run at `seed`, in
   dependency order, and must be idempotent (e.g. the default pipeline). Core features are
   listed in `CORE_MODULE_PATHS`; business modules are loaded from `ENABLED_MODULES`.
 - `crm_core/main.py` — `create_app(settings)` mounts every module's routers under `/api`.
@@ -53,6 +53,12 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
   outbox: a `before_flush` hook queues a `SyncJob` for each change to an `Audited` record a
   loaded adapter handles; `cli sync` (worker.py) sends them oldest first, with retries.
   Adapters (`adapters.SyncAdapter`) come from modules via `CRMModule.sync_adapters`.
+- `crm_core/records.py` — record access across features: each module declares
+  `record_access={"contact": visible_ids}` (a SELECT of the ids a principal can see);
+  `ensure_visible()` raises `RecordNotFound` (→ 404), `visible_clause()` filters lists.
+- `crm_core/tags/` — `Tag` (unique lower(name), colour) + `Tagging(record_type, record_id)`.
+  Taggable models declare `tags = tagged_relationship(...)` (selectinload in lists) and
+  filter with `filter_by_tags()`. Tags never import the features that use them.
 - `crm_core/contacts/` — **the reference pattern. Copy it for every new feature.**
 - `crm_core/pipeline/` — pipelines, stages, deals, stage history, kanban. Deal status /
   closed_at / lost_reason are derived from stage flags by `apply_stage_status()`; stage
@@ -91,11 +97,15 @@ Before saying a task is done, run: `ruff check . && ruff format --check . && lin
     `SyncAdapter` in a module and let the outbox + `sync` worker send changes. Adapters are
     idempotent (at-least-once delivery) and raise `SyncError` to be retried, e.g. when a
     record they depend on has no external id yet (`ctx.require_external_id()`).
+15. A record type that tags/activities/attachments can point to declares
+    `record_access` in its `CRMModule` (visible ids, read permission checked). Code linking
+    to records of any type checks them with `crm_core.records`, never by importing the
+    owning feature; a record the user can't see is a 404.
 
 ## Status and next steps
 
 Done: foundation, IAM (users, roles, permissions, owner scoping), module system, event bus,
-contacts, pipeline, custom fields, audit log, integrations. 107 tests passing.
+contacts, pipeline, custom fields, audit log, integrations, tags. 125 tests passing.
 
 To build next (in this order unless told otherwise):
 
@@ -105,7 +115,8 @@ To build next (in this order unless told otherwise):
    custom_data), `DealStageHistory` (deal, from/to stage, changed_by, changed_at). Endpoints:
    CRUD, move deal to stage (`deal.stage_changed` event), reorder stages, kanban endpoint
    (deals grouped by stage with counts and value totals). Seed a default pipeline.
-2. **Tags**: `Tag` + polymorphic `Tagging(entity_type, entity_id)`; filter lists by tag.
+2. ✅ **Tags**: `Tag` + polymorphic `Tagging(record_type, record_id)`; filter lists by tag;
+   record access through `crm_core/records.py`.
 3. **Activities**: notes, tasks (due date, assignee, done), calls, attachments — polymorphic
    (`entity_type`, `entity_id`); "my tasks" endpoint. Validate that the target entity exists
    and is visible to the user.

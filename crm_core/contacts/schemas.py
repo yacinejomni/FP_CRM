@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from crm_core.contacts.models import ContactKind
+from crm_core.tags.schemas import TagBrief
 
 
 class ContactFields(BaseModel):
@@ -60,3 +61,4 @@ class ContactRead(ContactFields):
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    tags: list[TagBrief] = []

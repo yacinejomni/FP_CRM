@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from crm_core.common.pagination import Page, PageParams
 from crm_core.contacts import service
@@ -40,9 +40,12 @@ def list_contacts(
     q: str | None = None,
     kind: ContactKind | None = None,
     company_id: uuid.UUID | None = None,
+    tag: Annotated[
+        list[uuid.UUID] | None, Query(description="Tag ids; contacts having all")
+    ] = None,
 ) -> Page[ContactRead]:
     items, total = service.list_contacts(
-        db, principal, params, q=q, kind=kind, company_id=company_id
+        db, principal, params, q=q, kind=kind, company_id=company_id, tag_ids=tag or []
     )
     return Page[ContactRead](
         items=[ContactRead.model_validate(c) for c in items],

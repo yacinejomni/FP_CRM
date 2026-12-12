@@ -16,12 +16,14 @@ from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
     from crm_core.integrations.adapters import SyncAdapterFactory
+    from crm_core.records import VisibleIds
 
 # Always loaded, in this order. Add new core features here (pipeline, activities, ...).
 CORE_MODULE_PATHS: tuple[str, ...] = (
     "crm_core.iam",
     "crm_core.audit",
     "crm_core.custom_fields",
+    "crm_core.tags",
     "crm_core.contacts",
     "crm_core.pipeline",
     "crm_core.integrations",
@@ -54,6 +56,10 @@ class CRMModule:
     # External systems this module syncs with: adapter classes implementing
     # crm_core.integrations.adapters.SyncAdapter (e.g. a future modules/odoo).
     sync_adapters: list["SyncAdapterFactory"] = field(default_factory=list)
+    # Who can see the records of each type this module owns, so tags, activities and
+    # attachments can point to them: {"contact": visible_ids}, where visible_ids(principal)
+    # returns a SELECT of the visible ids (see crm_core/records.py).
+    record_access: dict[str, "VisibleIds"] = field(default_factory=dict)
 
 
 class ModuleLoadError(RuntimeError):
@@ -68,6 +74,15 @@ _active_sync_adapters: Mapping[str, "SyncAdapterFactory"] = MappingProxyType({})
 def active_sync_adapters() -> Mapping[str, "SyncAdapterFactory"]:
     """system name -> adapter class, for the loaded modules."""
     return _active_sync_adapters
+
+
+# Same idea for record access (crm_core/records.py).
+_active_record_access: Mapping[str, "VisibleIds"] = MappingProxyType({})
+
+
+def active_record_access() -> Mapping[str, "VisibleIds"]:
+    """record type -> visible ids function, for the loaded modules."""
+    return _active_record_access
 
 
 def _import_module_object(path: str) -> CRMModule:
@@ -130,8 +145,9 @@ def load_modules(enabled: Iterable[str]) -> list[CRMModule]:
                 f"Module '{module.name}' depends on {missing}, which are not enabled"
             )
     all_record_types(loaded.values())  # fail at startup on a duplicate record type
-    global _active_sync_adapters
+    global _active_sync_adapters, _active_record_access
     _active_sync_adapters = MappingProxyType(all_sync_adapters(loaded.values()))
+    _active_record_access = MappingProxyType(all_record_access(loaded.values()))
     return _sort_by_dependencies(loaded)
 
 
@@ -175,4 +191,20 @@ def all_sync_adapters(modules: Iterable[CRMModule]) -> dict[str, "SyncAdapterFac
                 )
             result[adapter.system] = adapter
             owners[adapter.system] = module.name
+    return result
+
+
+def all_record_access(modules: Iterable[CRMModule]) -> dict[str, "VisibleIds"]:
+    """record type -> visible ids function; one owner per record type."""
+    result: dict[str, VisibleIds] = {}
+    owners: dict[str, str] = {}
+    for module in modules:
+        for record_type, access in module.record_access.items():
+            if record_type in result:
+                raise ModuleLoadError(
+                    f"Access to record type '{record_type}' declared by both "
+                    f"'{owners[record_type]}' and '{module.name}'"
+                )
+            result[record_type] = access
+            owners[record_type] = module.name
     return result

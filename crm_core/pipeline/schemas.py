@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from crm_core.pipeline.models import DealStatus
+from crm_core.tags.schemas import TagBrief
 
 # --- stages ------------------------------------------------------------------------------
 
@@ -155,6 +156,7 @@ class DealRead(DealFields):
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    tags: list[TagBrief] = []
 
 
 class DealHistoryRead(BaseModel):

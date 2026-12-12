@@ -56,6 +56,8 @@ crm_core/                  # THE CORE — generic, never imports from modules/
   custom_fields/           # admin-defined fields per record type, validates custom_data
   audit/                   # audit log: every change to Audited models, same transaction
   integrations/            # external ids, sync outbox + worker, adapter interface
+  tags/                    # tags on any record type, ?tag= filters
+  records.py               # record access registry: "can this user see that record?"
   contacts/                # people + companies  <-- REFERENCE PATTERN for new features
   pipeline/                # pipelines, stages, deals, stage history, kanban
 modules/
@@ -81,6 +83,9 @@ tests/                     # pytest, real Postgres, each test rolled back
    type (`CRMModule.record_types`) and calls `clean_custom_data()` on create and update.
 8. **Never call an external system from a request or an event handler.** Write an adapter
    and let the outbox + `sync` worker send the changes (see Integrations).
+9. **A record type others can point to declares its access.** The owning module sets
+   `record_access` so tags (and later activities and attachments) can check visibility
+   without importing it (see Record access).
 
 ## Permissions model
 
@@ -174,6 +179,47 @@ added/removed ids).
   /api/audit/{record_type}/{record_id}`, `GET /api/audit/record-types`. Newest first,
   paginated. There are no write routes, and the ORM refuses to modify or delete entries.
 
+## Record access
+
+Tags, activities and attachments point to records of any type (`record_type` +
+`record_id`). They must not import contacts or pipeline, yet must hide records the user
+cannot see. The module owning a record type declares who can see its records, as a
+`SELECT` of visible ids:
+
+```python
+def visible_ids(principal: Principal) -> Select:  # crm_core/contacts/service.py
+    if not principal.has("contacts.read"):
+        return select(Contact.id).where(false())
+    return _visible(principal).with_only_columns(Contact.id)  # live + owner scoping
+
+
+module = CRMModule(..., record_access={"contact": service.visible_ids})
+```
+
+`crm_core/records.py` uses it: `ensure_visible(db, principal, "contact", id)` raises
+`RecordNotFound` (→ 404, same answer for missing, deleted or someone else's records), and
+`visible_clause()` filters whole lists in SQL. A new record type (e.g. `property` in
+`modules/real_estate`) only adds `record_access` to its module.
+
+## Tags
+
+Tags (`crm_core/tags/`) have a name (unique ignoring case) and a colour, and can be put on
+any record type with declared access.
+
+- **Permissions:** `tags.manage` (managers: create, rename, recolour, delete),
+  `tags.apply` and `tags.read` (agents too, on records they can see).
+- **Endpoints:** `GET/POST /api/tags`, `PATCH/DELETE /api/tags/{id}`;
+  `GET/PUT /api/tags/records/{record_type}/{record_id}` (PUT replaces the set),
+  `POST/DELETE /api/tags/records/{record_type}/{record_id}/{tag_id}`.
+- **Filters:** `?tag=<id>` (repeatable: records having all of them) on contacts, deals and
+  the kanban. Features call `tags.service.filter_by_tags()`.
+- **In responses:** contacts and deals have `tags`, a read-only relationship declared with
+  `tagged_relationship("contact", "Contact")` and loaded with `selectinload` in lists
+  (one query per page, not per record).
+- **Deleting a tag** removes it from every record (database cascade) and emits
+  `tag.deleted` with the number of records untagged. Tags are audited; taggings are not
+  (they keep who and when, and emit `record.tagged` / `record.untagged`).
+
 ## Integrations (external systems)
 
 `crm_core/integrations/` links core records to their ids in external systems (Odoo later)
@@ -252,7 +298,7 @@ to build the menu from the modules enabled in the deployment.
 | ✅ | Contacts (people/companies, search, pagination, soft delete) |
 | ✅ | Pipeline: pipelines, stages, deals, stage history, kanban, default pipeline seed |
 | ✅ | Custom fields: definitions per record type, `custom_data` validation (contacts, deals) |
-| ⬜ | Tags (polymorphic) |
+| ✅ | Tags: case-insensitive names, colours, on any record type, `?tag=` filters |
 | ⬜ | Activities: notes, tasks, calls, attachments (polymorphic `entity_type` / `entity_id`) |
 | ✅ | Audit log: same-transaction entries for `Audited` models, old/new values, read API |
 | ✅ | Integrations: `external_refs`, adapter interface, sync outbox + worker with retries |

@@ -28,6 +28,7 @@ from crm_core.mixins import (
     Timestamped,
     UUIDPrimaryKey,
 )
+from crm_core.tags.models import Tag, tagged_relationship
 
 # Record type under which custom fields are defined for deals (see custom_fields).
 DEAL_RECORD_TYPE = "deal"
@@ -130,6 +131,9 @@ class Deal(UUIDPrimaryKey, Timestamped, SoftDelete, Owned, CreatedBy, CustomData
     expected_close_date: Mapped[date | None] = mapped_column(Date)
     # When the deal became won/lost; cleared when it reopens.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Read-only; load with selectinload(Deal.tags) in lists (no N+1).
+    tags: Mapped[list[Tag]] = tagged_relationship(DEAL_RECORD_TYPE, "Deal")
 
 
 def _utcnow() -> datetime:

@@ -10,7 +10,7 @@ module = CRMModule(
     name="pipeline",
     label="Pipeline",
     is_core=True,
-    depends=["iam", "custom_fields", "contacts"],
+    depends=["iam", "custom_fields", "contacts", "tags"],
     routers=[pipelines_router, deals_router],
     permissions={
         "pipelines.read": "View pipelines and their stages",
@@ -27,5 +27,6 @@ module = CRMModule(
         "agent": ["pipelines.read", "deals.read", "deals.create", "deals.update"],
     },
     record_types={DEAL_RECORD_TYPE: "Deal"},
+    record_access={DEAL_RECORD_TYPE: service.visible_ids},
     on_seed=service.ensure_default_pipeline,
 )

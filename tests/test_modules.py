@@ -10,7 +10,7 @@ from crm_core.modules import (
     load_modules,
 )
 
-CORE = ["iam", "audit", "custom_fields", "contacts", "pipeline", "integrations"]
+CORE = ["iam", "audit", "custom_fields", "tags", "contacts", "pipeline", "integrations"]
 
 
 def test_core_and_enabled_modules_load_in_dependency_order():

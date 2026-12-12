@@ -7,11 +7,12 @@ Invariants kept by this module:
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import Select, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, false, func, select
+from sqlalchemy.orm import Session, selectinload
 
 from crm_core.common.pagination import PageParams, paginate
 from crm_core.config import get_settings
@@ -37,6 +38,7 @@ from crm_core.pipeline.schemas import (
     StageCreate,
     StageUpdate,
 )
+from crm_core.tags.service import filter_by_tags
 
 
 class PipelineError(ValueError):
@@ -311,6 +313,13 @@ def _visible(principal: Principal) -> Select:
     return scope_to_owner(stmt, Deal, principal, "deals.view_all")
 
 
+def visible_ids(principal: Principal) -> Select:
+    """Deals this principal can see (record access for tags, activities, files)."""
+    if not principal.has("deals.read"):
+        return select(Deal.id).where(false())
+    return _visible(principal).with_only_columns(Deal.id)
+
+
 def _filtered(
     stmt: Select,
     *,
@@ -320,7 +329,9 @@ def _filtered(
     status: DealStatus | None = None,
     contact_id: uuid.UUID | None = None,
     owner_id: uuid.UUID | None = None,
+    tag_ids: Sequence[uuid.UUID] = (),
 ) -> Select:
+    stmt = filter_by_tags(stmt, DEAL_RECORD_TYPE, Deal.id, tag_ids)
     if q:
         stmt = stmt.where(Deal.title.ilike(f"%{q.strip()}%"))
     if pipeline_id:
@@ -342,7 +353,7 @@ def list_deals(
     params: PageParams,
     **filters,
 ) -> tuple[list[Deal], int]:
-    stmt = _filtered(_visible(principal), **filters)
+    stmt = _filtered(_visible(principal), **filters).options(selectinload(Deal.tags))
     return paginate(db, stmt.order_by(Deal.created_at.desc(), Deal.id), params)
 
 
@@ -514,12 +525,17 @@ def kanban(
     deals_per_stage: int,
     owner_id: uuid.UUID | None = None,
     contact_id: uuid.UUID | None = None,
+    tag_ids: Sequence[uuid.UUID] = (),
 ) -> tuple[Pipeline, list[tuple[Stage, int, dict[str, Decimal], list[Deal]]]]:
     """Deals of the pipeline grouped by stage, scoped like the deal list. `count` and
     `totals` cover every matching deal; `deals` is capped at `deals_per_stage`."""
     pipeline = get_pipeline(db, pipeline_id)
     base = _filtered(
-        _visible(principal), pipeline_id=pipeline.id, owner_id=owner_id, contact_id=contact_id
+        _visible(principal),
+        pipeline_id=pipeline.id,
+        owner_id=owner_id,
+        contact_id=contact_id,
+        tag_ids=tag_ids,
     )
 
     counts: dict[uuid.UUID, int] = {}
@@ -539,6 +555,7 @@ def kanban(
         deals = list(
             db.scalars(
                 base.where(Deal.stage_id == stage.id)
+                .options(selectinload(Deal.tags))
                 .order_by(Deal.created_at.desc(), Deal.id)
                 .limit(deals_per_stage)
             )

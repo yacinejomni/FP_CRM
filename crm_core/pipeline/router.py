@@ -179,6 +179,7 @@ def kanban(
     deals_per_stage: Annotated[int, Query(ge=1, le=200)] = 50,
     owner_id: uuid.UUID | None = None,
     contact_id: uuid.UUID | None = None,
+    tag: Annotated[list[uuid.UUID] | None, Query(description="Tag ids; deals having all")] = None,
 ) -> KanbanRead:
     try:
         pipeline, columns = service.kanban(
@@ -188,6 +189,7 @@ def kanban(
             deals_per_stage=deals_per_stage,
             owner_id=owner_id,
             contact_id=contact_id,
+            tag_ids=tag or [],
         )
     except ERRORS as exc:
         raise _http_error(exc) from exc
@@ -219,6 +221,7 @@ def list_deals(
     status: DealStatus | None = None,
     contact_id: uuid.UUID | None = None,
     owner_id: uuid.UUID | None = None,
+    tag: Annotated[list[uuid.UUID] | None, Query(description="Tag ids; deals having all")] = None,
 ) -> Page[DealRead]:
     items, total = service.list_deals(
         db,
@@ -230,6 +233,7 @@ def list_deals(
         status=status,
         contact_id=contact_id,
         owner_id=owner_id,
+        tag_ids=tag or [],
     )
     return Page[DealRead](
         items=[DealRead.model_validate(d) for d in items],

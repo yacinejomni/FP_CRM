@@ -2,9 +2,10 @@
 can all reuse it. Routers only translate HTTP <-> service calls."""
 
 import uuid
+from collections.abc import Sequence
 
-from sqlalchemy import Select, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, false, or_, select
+from sqlalchemy.orm import Session, selectinload
 
 from crm_core.common.pagination import PageParams, paginate
 from crm_core.contacts.models import CONTACT_RECORD_TYPE, Contact, ContactKind
@@ -13,6 +14,7 @@ from crm_core.custom_fields.service import clean_custom_data
 from crm_core.events import bus
 from crm_core.iam.deps import Principal, scope_to_owner
 from crm_core.iam.models import User
+from crm_core.tags.service import filter_by_tags
 
 
 class ContactError(ValueError):
@@ -32,6 +34,13 @@ def _visible(principal: Principal) -> Select:
     return scope_to_owner(stmt, Contact, principal, "contacts.view_all")
 
 
+def visible_ids(principal: Principal) -> Select:
+    """Contacts this principal can see (record access for tags, activities, files)."""
+    if not principal.has("contacts.read"):
+        return select(Contact.id).where(false())
+    return _visible(principal).with_only_columns(Contact.id)
+
+
 def list_contacts(
     db: Session,
     principal: Principal,
@@ -40,8 +49,9 @@ def list_contacts(
     q: str | None = None,
     kind: ContactKind | None = None,
     company_id: uuid.UUID | None = None,
+    tag_ids: Sequence[uuid.UUID] = (),
 ) -> tuple[list[Contact], int]:
-    stmt = _visible(principal)
+    stmt = filter_by_tags(_visible(principal), CONTACT_RECORD_TYPE, Contact.id, tag_ids)
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -56,7 +66,8 @@ def list_contacts(
         stmt = stmt.where(Contact.kind == kind)
     if company_id:
         stmt = stmt.where(Contact.company_id == company_id)
-    return paginate(db, stmt.order_by(Contact.name, Contact.id), params)
+    stmt = stmt.options(selectinload(Contact.tags)).order_by(Contact.name, Contact.id)
+    return paginate(db, stmt, params)
 
 
 def get_contact(db: Session, principal: Principal, contact_id: uuid.UUID) -> Contact:
